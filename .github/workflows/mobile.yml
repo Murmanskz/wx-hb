@@ -58,16 +58,10 @@ jobs:
         run: |
           flutter create --empty --no-pub --org com.lanternchat --project-name lan_chat --platforms=${{ matrix.platform }} "$RUNNER_TEMP/host"
           cp -R "$RUNNER_TEMP/host/${{ matrix.platform }}" .
-          if [ ! -f lib/main.dart ]; then
-            echo '::notice::使用空白模板验证首轮交互测试，不发布模板包'
-            cp -R "$RUNNER_TEMP/host/lib" .
-            echo 'BASELINE=true' >> "$GITHUB_ENV"
-          fi
           flutter pub get
       - run: flutter analyze lib test
       - run: flutter test --reporter expanded
       - name: 构建调试包
-        if: env.BASELINE != 'true'
         run: |
           if [ '${{ matrix.platform }}' = android ]; then
             flutter build apk --debug --no-pub
@@ -75,7 +69,6 @@ jobs:
             flutter build hap --no-pub --debug --no-codesign --target-platform ohos-arm64
           fi
       - uses: actions/upload-artifact@v4
-        if: env.BASELINE != 'true'
         with:
           name: ${{ matrix.artifact }}-${{ github.sha }}
           path: ${{ matrix.output }}

@@ -74,6 +74,7 @@ class ComposerState extends State<Composer> {
     }
     focus.unfocus();
     setState(() => panel = next);
+    if (next == _Panel.voice) prepareVoice(context);
   }
 
   void insert(String value) {

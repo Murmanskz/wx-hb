@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 import 'package:permission_handler/permission_handler.dart';
+import 'capture_access.dart';
 
 typedef _Send = Future<void> Function(String peer, Map<String, dynamic> data);
 
@@ -219,17 +220,22 @@ class _Session extends ChangeNotifier {
     notifyListeners();
     timeout?.cancel();
     timeout = Timer(const Duration(seconds: 45), () => finish(reason: '通话连接超时'));
-    await guard(() async {
-      if (!(await Permission.microphone.request()).isGranted) {
+    try {
+      if (!await captureAccess.ensure(Permission.microphone)) {
         finish(reason: '未授予麦克风权限');
         return;
       }
       if (ended) return;
-      if (video && !(await Permission.camera.request()).isGranted) {
+      if (video && !await captureAccess.ensure(Permission.camera)) {
         finish(reason: '未授予相机权限');
         return;
       }
-      if (ended) return;
+    } catch (_) {
+      if (!ended) finish(reason: '无法读取系统授权状态，请重试');
+      return;
+    }
+    if (ended || !route.isCurrent) return;
+    await guard(() async {
       await rtc.WebRTC.initialize();
       if (ended) return;
       if (video) {
@@ -238,10 +244,16 @@ class _Session extends ChangeNotifier {
         remote = await _renderer();
         if (ended) return;
       }
-      final stream = await rtc.navigator.mediaDevices.getUserMedia({
-        'audio': true,
-        'video': video ? {'facingMode': 'user', 'width': 640, 'height': 480, 'frameRate': 24} : false,
-      });
+      final rtc.MediaStream stream;
+      try {
+        stream = await rtc.navigator.mediaDevices.getUserMedia({
+          'audio': true,
+          'video': video ? {'facingMode': 'user', 'width': 640, 'height': 480, 'frameRate': 24} : false,
+        });
+      } catch (_) {
+        if (!ended) finish(reason: video ? '已授权，但无法启动相机或麦克风' : '已授权，但无法启动麦克风');
+        return;
+      }
       if (ended) {
         await _stop(stream);
         return;

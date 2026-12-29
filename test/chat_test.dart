@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lan_chat/main.dart' as app;
 import 'package:lan_chat/history.dart';
@@ -83,11 +84,23 @@ void main() {
   });
 
   testWidgets('切换语音输入不会清空文字草稿', (tester) async {
+    const channel = MethodChannel('flutter.baseflow.com/permissions/methods');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var checks = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'checkPermissionStatus') {
+        checks++;
+        return 1;
+      }
+      throw StateError('已有权限不应重新请求');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await enterChat(tester);
     await tester.enterText(find.byType(TextField), '等一下');
     await tester.tap(find.byTooltip('语音输入'));
     await tester.pumpAndSettle();
     expect(find.text('按住说话'), findsOneWidget);
+    expect(checks, 1);
     await tester.tap(find.byTooltip('键盘输入'));
     await tester.pumpAndSettle();
     expect(find.text('等一下'), findsOneWidget);

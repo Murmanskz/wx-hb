@@ -12,6 +12,7 @@ import 'package:record/record.dart';
 import 'package:video_player/video_player.dart';
 
 import 'appearance.dart';
+import 'capture_access.dart';
 
 part 'media_voice.dart';
 part 'media_player.dart';
@@ -96,7 +97,7 @@ Future<File> _temporary(String suffix) async {
 Future<String?> pickMedia(BuildContext context, String kind) async {
   if (!const {'camera', 'image', 'video', 'avatar'}.contains(kind)) return null;
   try {
-    if (kind == 'camera' && !(await Permission.camera.request()).isGranted) {
+    if (kind == 'camera' && !await captureAccess.ensure(Permission.camera)) {
       if (context.mounted) _notify(context, '请在应用设置中允许使用相机');
       return null;
     }

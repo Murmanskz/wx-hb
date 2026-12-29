@@ -1,5 +1,14 @@
 part of 'media.dart';
 
+Future<void> prepareVoice(BuildContext context) async {
+  try {
+    final allowed = await captureAccess.ensure(Permission.microphone);
+    if (!allowed && context.mounted) _notify(context, '请在应用设置中允许使用麦克风');
+  } catch (_) {
+    if (context.mounted) _notify(context, '无法查询麦克风权限，请切回键盘后重试');
+  }
+}
+
 int voiceDuration(int elapsedMs, {required bool cancelled}) {
   if (cancelled || elapsedMs < 1000) return 0;
   return math.min(60, (elapsedMs / 1000).round());
@@ -68,10 +77,10 @@ class _VoiceButtonState extends State<VoiceButton> with WidgetsBindingObserver {
     File? file;
     bool sent = false;
     try {
-      final permission = await Permission.microphone.request();
+      final allowed = await captureAccess.ensure(Permission.microphone, ask: false);
       if (!mounted) return;
-      if (!permission.isGranted) {
-        _notify(context, '请在应用设置中允许使用麦克风');
+      if (!allowed) {
+        _notify(context, '麦克风未授权，请切回键盘后重新选择语音输入');
         return;
       }
       if (release.isCompleted) {
@@ -108,14 +117,21 @@ class _VoiceButtonState extends State<VoiceButton> with WidgetsBindingObserver {
         return;
       }
       final path = await recorder.stop();
-      if (path == null || !await file.exists() || mediaIssue('voice', file.path, await file.length()) != null) {
+      var output = file;
+      if (path != null && path.isNotEmpty) {
+        final saved = File(path.startsWith('file://') ? Uri.parse(path).toFilePath() : path);
+        if (await saved.exists()) output = saved;
+      }
+      if (!await output.exists() || mediaIssue('voice', output.path, await output.length()) != null) {
         throw const FormatException('录音文件无效');
       }
       if (!mounted || _aborted || ModalRoute.of(context)?.isCurrent != true) return;
-      widget.onSend(file.path, seconds);
+      widget.onSend(output.path, seconds);
       sent = true;
+    } on FormatException {
+      if (mounted && !_aborted) _notify(context, '录音未生成有效音频文件，请重新录制');
     } catch (_) {
-      if (mounted && !_aborted) _notify(context, '录音失败，请检查麦克风权限或其他音频应用');
+      if (mounted && !_aborted) _notify(context, _recording ? '录音保存失败，请重试' : '麦克风启动失败，请检查系统麦克风开关或其他应用占用');
     } finally {
       _end();
       try {

@@ -12,7 +12,8 @@ enum _Panel { none, emoji, more, voice }
 
 class Composer extends StatefulWidget {
   const Composer({super.key, required this.draft, required this.quote,
-    required this.keyboardHeight, required this.onDraft, required this.cancelQuote, required this.onSend});
+    required this.keyboardHeight, required this.onPacket, required this.onDraft, required this.cancelQuote, required this.onSend});
+  final VoidCallback onPacket;
   final double keyboardHeight;
   final String draft;
   final String? quote;
@@ -158,16 +159,16 @@ class ComposerState extends State<Composer> {
       for (final (label, icon) in const [
         ('相册', Icons.photo_outlined), ('拍摄', Icons.camera_alt_outlined),
         ('视频通话', Icons.videocam_outlined), ('红包', Icons.redeem_outlined),
-      ]) Column(children: [
+      ]) InkWell(onTap: label == '红包' ? widget.onPacket : () => notice(context, '${label}暂未开放'),
+        child: Column(children: [
         Material(color: context.field, borderRadius: BorderRadius.circular(12),
-          child: InkWell(borderRadius: BorderRadius.circular(12),
-            onTap: () => notice(context, '${label}暂未开放'),
-            child: SizedBox.square(dimension: 58, child: Icon(icon, color: context.hint, size: 29)))),
+          child: SizedBox.square(dimension: 58, child: Icon(icon,
+              color: label == '红包' ? const Color(0xffdf5540) : context.hint, size: 29))),
         const SizedBox(height: 6),
         Text(label, maxLines: 1, style: TextStyle(color: context.hint, fontSize: 12)),
-      ]),
+      ])),
     ]),
-    Text('以上功能开发中', style: TextStyle(fontSize: 12, color: context.hint)),
+    Text('红包仅供模拟 · 相册、拍摄和视频通话开发中', style: TextStyle(fontSize: 12, color: context.hint)),
     const SizedBox(height: 12),
   ]));
 

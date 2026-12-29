@@ -4,17 +4,20 @@ import 'package:flutter/services.dart';
 import 'appearance.dart';
 import 'composer.dart';
 import 'packet.dart';
+import 'packet_form.dart';
 
 void main() => runApp(const RootRestorationScope(
   restorationId: 'lan_chat', child: ChatApp(home: Inbox()),
 ));
 
 class Message {
-  Message(this.text, {this.mine = false, this.quote, this.packet = false, this.stamp});
+  Message(this.text, {this.mine = false, this.quote, this.packet, this.stamp});
+  Message.envelope(Packet value, {DateTime? time}) : this('[模拟红包] ${value.greeting}',
+      mine: value.mine, packet: value, stamp: time);
   final String text;
   final String? quote;
   final bool mine;
-  final bool packet;
+  final Packet? packet;
   final DateTime? stamp;
   String get attribution => '${mine ? '我' : '小明'}：$text';
 }
@@ -27,13 +30,14 @@ class Conversation {
     Message('到哪儿了？大家都在等你呢'),
     Message('快到了，给我留个位置', mine: true),
     Message('好嘞，先给你发个小红包'),
-    Message('[模拟红包] 恭喜发财，大吉大利', packet: true),
+    Message.envelope(Packet(cents: 888)),
   ];
-  bool claimed = false;
+  bool slow = false;
   String draft = '';
   String? quote;
   String get preview => draft.isNotEmpty ? '[草稿] $draft' :
-      messages.last.packet && claimed ? '你领取了小明的模拟红包' : messages.last.text;
+      messages.last.packet?.claimed == true ? receipt(messages.last) : messages.last.text;
+  String receipt(Message msg) => msg.mine ? '小明领取了你的模拟红包' : '你领取了小明的模拟红包';
 }
 
 class Avatar extends StatelessWidget {
@@ -131,6 +135,48 @@ class _ChatState extends State<Chat> {
     if (scroll.hasClients) scroll.jumpTo(0);
   }
 
+  Future<void> composePacket({bool incoming = false}) async {
+    composer.currentState?.dismiss();
+    final packet = await Navigator.push<Packet>(context, PageRouteBuilder<Packet>(
+      transitionDuration: context.duration(260), reverseTransitionDuration: context.duration(200),
+      pageBuilder: (_, __, ___) => PacketForm(incoming: incoming),
+      transitionsBuilder: (_, animation, __, child) => SlideTransition(
+        position: Tween(begin: const Offset(0, 1), end: Offset.zero)
+            .chain(CurveTween(curve: motion)).animate(animation), child: child),
+    ));
+    if (!mounted || packet == null) return;
+    setState(() => widget.chat.messages.add(Message.envelope(packet, time: DateTime.now())));
+    if (scroll.hasClients) scroll.jumpTo(0);
+  }
+
+  Future<void> packetTools(Packet packet) async {
+    composer.currentState?.dismiss();
+    final chat = widget.chat;
+    final action = await showModalBottomSheet<String>(context: context, useSafeArea: true,
+      backgroundColor: context.surface, builder: (sheet) => SafeArea(child: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Padding(padding: EdgeInsets.all(16), child: Text('模拟红包 · 调试工具')),
+          for (final label in ['模拟收到红包', if (packet.mine && !packet.claimed) '模拟对方领取',
+            '重置此红包', '重播拆包动画', chat.slow ? '恢复正常速度' : '慢速播放（0.5×）'])
+            ListTile(title: Text(label), onTap: () => Navigator.pop(sheet, label)),
+        ]),
+      )));
+    if (!mounted || action == null) return;
+    switch (action) {
+      case '模拟收到红包':
+        await composePacket(incoming: true);
+      case '模拟对方领取':
+        setState(() => packet.received ??= DateTime.now());
+      case '重置此红包':
+        setState(() => packet.received = null);
+      case '重播拆包动画':
+        showEnvelope(context, packet, slow: chat.slow, replay: true);
+      default:
+        setState(() => chat.slow = !chat.slow);
+        notice(context, chat.slow ? '拆包动画已切换为半速' : '拆包动画已恢复正常速度');
+    }
+  }
+
   Future<void> menu(Message message, Offset point) async {
     final overlay = Navigator.of(context).overlay!.context.findRenderObject() as RenderBox;
     final local = overlay.globalToLocal(point);
@@ -157,6 +203,7 @@ class _ChatState extends State<Chat> {
   Widget row(int index) {
     final chat = widget.chat;
     final msg = chat.messages[index];
+    final packet = msg.packet;
     final prior = index == 0 ? null : chat.messages[index - 1].stamp;
     final stamp = msg.stamp;
     final showTime = index == 0 || (stamp != null &&
@@ -167,16 +214,20 @@ class _ChatState extends State<Chat> {
       Row(textDirection: msg.mine ? TextDirection.rtl : TextDirection.ltr,
         crossAxisAlignment: CrossAxisAlignment.start, children: [
           Avatar(mine: msg.mine), const SizedBox(width: 10),
-          Flexible(child: msg.packet ? PacketCard(claimed: chat.claimed, onClaim: () {
-            if (mounted) setState(() => chat.claimed = true);
-          }) : GestureDetector(
+          Flexible(child: packet != null ? PacketCard(packet: packet,
+            onTools: () => packetTools(packet), onTap: () {
+              composer.currentState?.dismiss();
+              showEnvelope(context, packet, slow: chat.slow, onClaim: () {
+                if (mounted) setState(() => packet.received ??= DateTime.now());
+              });
+            }) : GestureDetector(
             onLongPressStart: (details) => menu(msg, details.globalPosition),
             child: Bubble(msg),
           )),
         ]),
       const SizedBox(height: 16),
-      if (msg.packet && chat.claimed) Padding(padding: const EdgeInsets.only(bottom: 16),
-        child: Text('你领取了小明的模拟红包', style: TextStyle(color: context.hint, fontSize: 12))),
+      if (packet?.claimed == true) Padding(padding: const EdgeInsets.only(bottom: 16),
+        child: Text(chat.receipt(msg), style: TextStyle(color: context.hint, fontSize: 12))),
     ]);
   }
 
@@ -203,6 +254,7 @@ class _ChatState extends State<Chat> {
           child: Composer(key: composer,
           draft: chat.draft, quote: chat.quote,
           keyboardHeight: MediaQuery.viewInsetsOf(context).bottom,
+          onPacket: () => composePacket(),
           onDraft: (text) => chat.draft = text,
           cancelQuote: () => setState(() => chat.quote = null), onSend: send)),
       ]))),

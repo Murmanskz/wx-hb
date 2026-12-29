@@ -13,36 +13,84 @@ class PacketCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final claimed = packet.claimed;
-    final cover = packet.cover;
-    final background = context.night
-        ? (claimed ? const Color(0xff69492e) : const Color(0xffa85218))
-        : (claimed ? const Color(0xfff7ca92) : const Color(0xfff59b39));
-    return Material(color: background, borderRadius: BorderRadius.circular(6),
-      clipBehavior: Clip.antiAlias, child: InkWell(onTap: onTap, onLongPress: onTools,
-        child: SizedBox(width: 232, child: DefaultTextStyle(
-          style: TextStyle(color: context.night ? const Color(0xffffebd8)
-              : claimed ? const Color(0xff704619) : Colors.white, fontSize: 16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Padding(padding: const EdgeInsets.all(12), child: Row(children: [
-              Container(width: 32, height: 42, alignment: Alignment.center,
-                decoration: BoxDecoration(borderRadius: BorderRadius.circular(4),
-                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                      colors: [cover.shade(context.night), cover.base])),
-                child: Icon(claimed ? Icons.drafts : cover.icon, color: _gold, size: 19)),
-              const SizedBox(width: 9),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(packet.greeting, maxLines: 2, overflow: TextOverflow.ellipsis),
-                if (claimed) const Text('已领取', style: TextStyle(fontSize: 13)),
-              ])),
-            ])),
-            const Divider(height: 1, thickness: .5, color: Colors.white30),
-            const Padding(padding: EdgeInsets.fromLTRB(12, 4, 12, 5),
-                child: Text('模拟红包', style: TextStyle(fontSize: 11))),
-          ]),
-        )),
-      ));
+    final decorated = packet.cover != Cover.classic;
+    final bg = packet.claimed ? (context.night ? const Color(0xffb47433) : const Color(0xfff5c68c))
+        : (context.night ? const Color(0xffda8737) : const Color(0xfffa9d3b));
+    final fg = packet.claimed ? (context.night ? const Color(0xfff9d1a2) : const Color(0xff794622)) : Colors.white;
+    return GestureDetector(onTap:onTap,onLongPress:onTools,behavior:HitTestBehavior.opaque,
+      child:SizedBox(width:236,child:LayoutBuilder(builder:(context,box) {
+        final w = box.maxWidth;
+        final top = decorated ? 19.0 : 0.0;
+        final scale = MediaQuery.textScalerOf(context).scale(16)/16;
+        final h = math.max(86.0,84*scale);
+        return SizedBox(height:h+2*top,child:Stack(clipBehavior:Clip.none,children:[
+          Positioned(top:top+16,left:packet.mine?null:-4,right:packet.mine?-4:null,
+            child:Transform.rotate(angle:math.pi/4,child:Container(width:9,height:9,color:bg))),
+          Positioned.fill(top:top,bottom:top,child:ClipRRect(borderRadius:BorderRadius.circular(5),
+            child:Stack(fit:StackFit.expand,children:[
+              ColoredBox(color:bg),
+              if (decorated) ...[
+                Positioned.fill(left:w*.22,child:packet.art(alignment:const Alignment(0,.1))),
+                DecoratedBox(decoration:BoxDecoration(gradient:LinearGradient(colors:[bg,bg,bg.withValues(alpha:.72),
+                  bg.withValues(alpha:.12)],stops:const [0,.24,.60,1]))),
+              ],
+              Padding(padding:EdgeInsets.only(left:13,right:decorated?w*.29:10),child:Column(
+                crossAxisAlignment:CrossAxisAlignment.start,children:[
+                  Expanded(child:Row(children:[
+                    Opacity(opacity:packet.claimed ? .63 : 1,child:_TinyPacket(opened:packet.claimed)),
+                    const SizedBox(width:9),Expanded(child:Column(mainAxisSize:MainAxisSize.min,
+                      crossAxisAlignment:CrossAxisAlignment.start,children:[
+                        Text(packet.greeting,maxLines:1,overflow:TextOverflow.ellipsis,
+                          style:TextStyle(color:fg,fontSize:16,height:1.25)),
+                        if (packet.claimed) Text('已领取',style:TextStyle(fontSize:12,color:fg,height:1.45)),
+                      ])),
+                  ])),
+                  Divider(height:1,thickness:.5,color:Colors.black.withValues(alpha:.075)),
+                  Padding(padding:const EdgeInsets.symmetric(vertical:3),child:Text('模拟红包',
+                      style:TextStyle(color:fg,fontSize:11,height:1.25))),
+                ])),
+            ]))),
+          if (decorated) Positioned(top:0,bottom:0,right:w*.04,width:w*.256,
+            child:Container(key:ValueKey('packet-art-${packet.cover.name}'),clipBehavior:Clip.antiAlias,
+              decoration:BoxDecoration(borderRadius:BorderRadius.circular(5),border:Border.all(color:_gold,width:1),
+                boxShadow:const [BoxShadow(color:Colors.black26,blurRadius:4,offset:Offset(0,1))]),
+              child:packet.art(fit:BoxFit.fill))),
+        ]));
+      })));
   }
+}
+
+class _TinyPacket extends StatelessWidget {
+  const _TinyPacket({this.opened=false});
+  final bool opened;
+  @override
+  Widget build(BuildContext context) => SizedBox(width:32,height:40,child:DecoratedBox(
+    decoration:BoxDecoration(color:opened?const Color(0xff994c27):const Color(0xffdb3e32),
+        borderRadius:BorderRadius.circular(3)),
+    child:Stack(alignment:Alignment.topCenter,children:[
+      Container(height:opened?14:18,decoration:BoxDecoration(color:opened?const Color(0xffbc8661):_vermillion,
+          borderRadius:const BorderRadius.vertical(top:Radius.circular(3),bottom:Radius.elliptical(16,5)))),
+      Positioned(top:opened?12:14,child:const CircleAvatar(radius:5,backgroundColor:_gold,
+          child:Text('¥',textScaler:TextScaler.noScaling,style:TextStyle(fontSize:8,height:1,color:Color(0xff945520))))),
+    ])));
+}
+
+class ReceiptNotice extends StatelessWidget {
+  const ReceiptNotice({super.key,required this.text,required this.onTap});
+  final String text;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Tooltip(message:'查看领取详情',child:GestureDetector(onTap:onTap,
+    child:Container(padding:const EdgeInsets.symmetric(vertical:4,horizontal:7),
+      decoration:BoxDecoration(color:context.night?const Color(0xff242424):const Color(0xffdedede),
+        borderRadius:BorderRadius.circular(4)),
+      child:Row(mainAxisSize:MainAxisSize.min,children:[
+        const SizedBox(width:13,height:16,child:FittedBox(child:_TinyPacket())),const SizedBox(width:7),
+        Flexible(child:Text.rich(TextSpan(children:[
+          TextSpan(text:text.substring(0,text.length-2)),
+          TextSpan(text:'红包',style:TextStyle(color:context.night?const Color(0xffffa54d):const Color(0xffac500a))),
+        ]),style:TextStyle(color:context.night?const Color(0xffaaaaaa):const Color(0xff595959),fontSize:13))),
+      ]))));
 }
 
 void showEnvelope(BuildContext context, Packet packet, {required bool slow,
@@ -50,18 +98,20 @@ void showEnvelope(BuildContext context, Packet packet, {required bool slow,
   final details = !replay && (packet.mine || packet.claimed);
   showGeneralDialog<void>(
     context: context, barrierDismissible: true, barrierLabel: '关闭模拟红包',
-    barrierColor: const Color(0x99000000), transitionDuration: context.duration(210),
+    barrierColor: const Color(0x99000000), transitionDuration: context.duration(260),
     transitionBuilder: (_, animation, __, child) {
       final ease = animation.drive(CurveTween(curve: motion));
       if (details) {
         return SlideTransition(position: Tween(begin: const Offset(1, 0), end: Offset.zero).animate(ease), child: child);
       }
       return FadeTransition(opacity: ease, child: ScaleTransition(
-          scale: Tween(begin: .91, end: 1.0).animate(ease), child: child));
+          scale: Tween(begin: .92, end: 1.0).animate(ease), child: child));
     },
     pageBuilder: (_, __, ___) => details ? _Details(packet) : _Envelope(packet, slow, replay, onClaim),
   );
 }
+
+const _vermillion = Color(0xffef5544);
 
 class _Envelope extends StatefulWidget {
   const _Envelope(this.packet, this.slow, this.replay, this.onClaim);
@@ -75,7 +125,7 @@ class _Envelope extends StatefulWidget {
 
 class _EnvelopeState extends State<_Envelope> with SingleTickerProviderStateMixin {
   late final controller = AnimationController(vsync: this,
-      duration: Duration(milliseconds: widget.slow ? 1640 : 820));
+      duration: Duration(milliseconds: widget.slow ? 3680 : 1840));
 
   @override
   void initState() {
@@ -88,15 +138,14 @@ class _EnvelopeState extends State<_Envelope> with SingleTickerProviderStateMixi
   }
 
   Future<void> open() async {
-    if (controller.isAnimating || controller.isCompleted) return;
+    if (controller.isAnimating || controller.isCompleted || ModalRoute.of(context)?.isCurrent != true) return;
     if (MediaQuery.disableAnimationsOf(context)) {
       controller.value = 1;
     } else {
       await controller.forward();
     }
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-    if (!widget.replay) widget.onClaim?.call();
-    setState(() {});
+    if (!widget.replay && !widget.packet.claimed) widget.onClaim?.call();
   }
 
   @override
@@ -108,113 +157,254 @@ class _EnvelopeState extends State<_Envelope> with SingleTickerProviderStateMixi
   @override
   Widget build(BuildContext context) {
     final packet = widget.packet;
-    final cover = packet.cover;
-    final travel = MediaQuery.sizeOf(context).height / 2 + 260;
-    return AnimatedBuilder(animation: controller, builder: (context, _) {
-      final t = controller.value;
-      final split = const Interval(.54, 1, curve: Curves.easeOutCubic).transform(t);
-      final turn = const Interval(.05, .58, curve: Curves.easeInOut).transform(t);
-      final shrink = 1 - .06 * math.sin(math.pi * math.min(1.0, t / .15));
-      final angle = turn * math.pi * 4;
-      return Stack(fit: StackFit.expand, children: [
-        if (split > 0) IgnorePointer(ignoring: t < 1, child: Opacity(opacity: split,
-          child: Transform.translate(offset: Offset(0, 48 * (1 - split)),
-            child: _Details(packet, replay: widget.replay)))),
-        if (t < 1) DefaultTextStyle(style: const TextStyle(fontSize: 14, color: _gold),
-          child: SafeArea(child: Center(child: FittedBox(fit: BoxFit.scaleDown,
-          child: SizedBox(width: 312, height: 496, child: Stack(clipBehavior: Clip.none, children: [
-            Positioned(left: 10, width: 292, top: 204 + travel * split, height: 222,
-              child: DecoratedBox(decoration: BoxDecoration(color: cover.base,
-                borderRadius: const BorderRadius.vertical(bottom: Radius.circular(12))),
-                child: const Align(alignment: Alignment(0, .68), child: Text('模拟红包 · 无实际金额',
-                    style: TextStyle(color: _gold, fontSize: 13))))),
-            Positioned(left: 10, width: 292, top: 6 - travel * split, height: 278,
-              child: DecoratedBox(decoration: BoxDecoration(
-                gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-                    colors: [cover.shade(context.night), cover.base]),
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(12),bottom: Radius.elliptical(146, 74)),
-                boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 3))]),
-                child: DefaultTextStyle(style: const TextStyle(color: _gold, fontSize: 17), child: Stack(children: [
-                  Positioned(right: -14, top: -14, child: Icon(cover.icon, size: 132, color: Colors.white10)),
-                  Center(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 20),child: Column(children: [
-                    const SizedBox(height: 44),
-                    _SenderIcon(packet.mine), const SizedBox(height: 12),
-                    FittedBox(child: Text('${packet.sender}发来的模拟红包')),
-                    const SizedBox(height: 20),
-                    Flexible(child: Text(packet.greeting, textAlign: TextAlign.center, maxLines: 2,
-                        overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 22))),
-                    const SizedBox(height: 56),
-                  ]))),
-                ])),
-              )),
-            Positioned(top: 232 - travel * split,left: 112,width: 88,height: 88,
-              child: Transform(alignment: Alignment.center,
-                transform: Matrix4.identity()..setEntry(3, 2, .001)..rotateY(angle),
-                child: Transform.scale(scale: shrink, child: Material(
-                  shape: const CircleBorder(side: BorderSide(color: Color(0xffe8b869),width: 4)),
-                  elevation: 5, color: _gold, child: InkWell(customBorder: const CircleBorder(),onTap: open,
-                    child: Center(child: math.cos(angle) < 0
-                        ? Icon(cover.icon,size: 36,color: const Color(0xff9e702e))
-                        : const Text('开', style: TextStyle(fontSize: 38,color: Color(0xff51341e))))),
-                )))),
-            Positioned(top: 442,left: 132, child: Opacity(opacity: 1 - split,
-              child: Material(type: MaterialType.transparency, child: IconButton(tooltip: '关闭',
-                onPressed: () => Navigator.pop(context), icon: const Icon(Icons.cancel_outlined,color: Colors.white70,size: 32))))),
-          ])),
-        )))),
-      ]);
-    });
+    final travel = MediaQuery.sizeOf(context).height / 2 + 320;
+    return AnimatedBuilder(animation: controller,
+      child: RepaintBoundary(child: _Flap(packet)),
+      builder: (context, flap) {
+        final t = controller.value;
+        // 轻压、持续翻转、落定，再分离封套；金额只在分离阶段出现。
+        final turn = const Interval(.055, .615, curve: Curves.easeInOut).transform(t);
+        final angle = turn * math.pi * 6;
+        final press = math.sin(math.pi * math.min(1.0, t / .11));
+        final split = const Interval(.67, 1, curve: Cubic(.45, 0, .18, 1)).transform(t);
+        final reveal = const Interval(.67, 1, curve: Curves.easeOutCubic).transform(t);
+        return Stack(fit: StackFit.expand, children: [
+          if (reveal > 0) IgnorePointer(ignoring: t < 1, child: Opacity(opacity: reveal,
+            child: Transform.translate(offset: Offset(0, 56 * (1 - reveal)),
+              child: _Details(packet, replay: widget.replay)))),
+          if (t < 1) DefaultTextStyle(style: const TextStyle(color: _gold, fontSize: 14),
+            child: SafeArea(child: Center(child: FittedBox(fit: BoxFit.scaleDown,
+            child: SizedBox(width: 324, height: 542, child: Stack(clipBehavior: Clip.none, children: [
+              Positioned(left: 18, width: 288, top: 312 + travel * split, height: 164,
+                child: const DecoratedBox(decoration: BoxDecoration(color: _vermillion,
+                  borderRadius: BorderRadius.vertical(bottom: Radius.circular(10))),
+                  child: Align(alignment: Alignment(0, .68), child: Text('模拟红包 · 无实际金额',
+                      style: TextStyle(color: _gold, fontSize: 13))))),
+              Positioned(left: 18, width: 288, top: 4 - travel * split, height: 376,
+                child: flap!),
+              Positioned(top: 335 - travel * split, left: 117, width: 90, height: 90,
+                child: Transform.scale(scale: 1 - press * .085,
+                  child: _Seal(angle: angle, icon: packet.cover.icon,
+                    onTap: controller.isAnimating ? null : open))),
+              Positioned(top: 490, left: 138, child: Opacity(opacity: 1 - split,
+                child: Material(type: MaterialType.transparency, child: IconButton(tooltip: '关闭',
+                  onPressed: () => Navigator.pop(context), icon: const Icon(Icons.cancel_outlined,
+                    color: Colors.white70, size: 32))))),
+            ])),
+          )))),
+        ]);
+      });
   }
 }
 
-class _SenderIcon extends StatelessWidget {
-  const _SenderIcon(this.mine);
-  final bool mine;
+class _Flap extends StatelessWidget {
+  const _Flap(this.packet);
+  final Packet packet;
   @override
-  Widget build(BuildContext context) => Container(width: 38, height: 38,
-    decoration: BoxDecoration(color: mine ? const Color(0xff538879) : const Color(0xffd98b5a),
-      border: Border.all(color: Colors.white38),borderRadius: BorderRadius.circular(6)),
-    child: Icon(mine ? Icons.landscape_rounded : Icons.pets_rounded,color: Colors.white));
+  Widget build(BuildContext context) {
+    final decorated = packet.cover != Cover.classic;
+    return PhysicalShape(clipper: const _ArcClip(34, roundedTop: true),
+      clipBehavior: Clip.antiAlias, color: _vermillion, elevation: 2,
+      shadowColor: const Color(0x88381207), child: Stack(fit: StackFit.expand, children: [
+        if (decorated) ...[
+          packet.art(),
+          const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+            begin: Alignment.topCenter, end: Alignment.bottomCenter,
+            colors: [Colors.transparent, Color(0x990e0600), Color(0xb30e0600), Colors.transparent],
+            stops: [0, .22, .55, .95]))),
+        ],
+        Padding(padding: const EdgeInsets.fromLTRB(18, 62, 18, 58), child: Column(children: [
+          _PacketAvatar(packet, size: 44),
+          const SizedBox(height: 14),
+          FittedBox(fit: BoxFit.scaleDown, child: Text('${packet.sender}发来的模拟红包',
+              style: const TextStyle(color: _gold, fontSize: 17))),
+          const SizedBox(height: 24),
+          Expanded(child: Text(packet.greeting, textAlign: TextAlign.center, maxLines: 3,
+              overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 23,
+              fontWeight: FontWeight.w500, color: _gold))),
+        ])),
+      ]));
+  }
 }
 
-class _Details extends StatelessWidget {
+class _Seal extends StatelessWidget {
+  const _Seal({required this.angle, required this.icon, this.onTap});
+  final double angle;
+  final IconData icon;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) {
+    final front = math.cos(angle) >= 0;
+    return Semantics(button: true, label: onTap == null ? '正在拆模拟红包' : '开',
+      child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap,
+        child: Transform(alignment: Alignment.center,
+          transform: Matrix4.identity()..setEntry(3, 2, .001)..rotateY(angle),
+          child: DecoratedBox(decoration: BoxDecoration(shape: BoxShape.circle,
+            gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+              colors: front ? const [Color(0xffffe5ae), Color(0xfff3d195), Color(0xffeac17f)]
+                            : const [Color(0xffdfad62), Color(0xfff5d99b)]),
+            border: Border.all(color: const Color(0xfff6d693), width: 2),
+            boxShadow: const [BoxShadow(color: Color(0xffc39252), offset: Offset(0, 2)),
+              BoxShadow(color: Color(0x402e140a), blurRadius: 6, offset: Offset(0, 4))]),
+            child: Center(child: front ? const Text('开', style: TextStyle(fontSize: 38,
+              fontWeight: FontWeight.w500, color: Color(0xff624421))) :
+              Icon(icon, size: 37, color: const Color(0xffad7432)))))));
+  }
+}
+
+class _PacketAvatar extends StatelessWidget {
+  const _PacketAvatar(this.packet, {required this.size, this.recipient = false});
+  final Packet packet;
+  final double size;
+  final bool recipient;
+  @override
+  Widget build(BuildContext context) {
+    final mine = recipient ? !packet.mine : packet.mine;
+    final bytes = recipient ? packet.recipientAvatar : packet.senderAvatar;
+    final icon = Icon(mine ? Icons.landscape_rounded : Icons.pets_rounded,
+        size: size * .65, color: Colors.white);
+    return Container(width: size, height: size, clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(color: mine ? const Color(0xff538879) : const Color(0xffd98b5a),
+        borderRadius: BorderRadius.circular(size * .1)),
+      child: bytes == null || bytes.isEmpty ? icon : Image.memory(bytes, fit: BoxFit.cover,
+        cacheWidth: 160, errorBuilder: (_, __, ___) => icon));
+  }
+}
+
+class _ArcClip extends CustomClipper<Path> {
+  const _ArcClip(this.depth, {this.roundedTop = false});
+  final double depth;
+  final bool roundedTop;
+  @override
+  Path getClip(Size size) {
+    final w = size.width;
+    final h = size.height;
+    final r = roundedTop ? 10.0 : 0.0;
+    return Path()..moveTo(0, r)..quadraticBezierTo(0, 0, r, 0)
+      ..lineTo(w - r, 0)..quadraticBezierTo(w, 0, w, r)
+      ..lineTo(w, h - depth)..quadraticBezierTo(w / 2, h + depth, 0, h - depth)..close();
+  }
+  @override
+  bool shouldReclip(_ArcClip oldClipper) => depth != oldClipper.depth || roundedTop != oldClipper.roundedTop;
+}
+
+class _Details extends StatefulWidget {
   const _Details(this.packet, {this.replay = false});
   final Packet packet;
   final bool replay;
   @override
+  State<_Details> createState() => _DetailsState();
+}
+
+class _DetailsState extends State<_Details> {
+  bool expanded = false;
+  Packet get packet => widget.packet;
+  bool get decorated => packet.cover != Cover.classic;
+  void toggle() => setState(() => expanded = !expanded);
+
+  String timeLabel(DateTime time) {
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${two(time.month)}-${two(time.day)} ${two(time.hour)}:${two(time.minute)}';
+  }
+
+  Widget banner(double width) {
+    final top = MediaQuery.paddingOf(context).top;
+    final height = decorated ? (expanded ? width * 1.65 : width * .985) : width * .341;
+    final depth = width * (decorated ? .095 : .129);
+    return AnimatedContainer(curve: motion, duration: context.duration(360),
+      height: math.max(height, top + 48 + depth), width: double.infinity,
+      child: Stack(fit: StackFit.expand, children: [
+        ClipPath(clipper: _ArcClip(depth), child: ColoredBox(color: decorated ? _gold : _vermillion)),
+        if (decorated) ...[
+          Padding(padding: const EdgeInsets.only(bottom: 1.3), child: ClipPath(clipper: _ArcClip(depth),
+            child: Stack(fit: StackFit.expand, children: [packet.art(),
+              const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+                begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                colors: [Colors.black45, Colors.transparent], stops: [0, .32]))),
+            ]))),
+          Positioned(bottom: 5, left: 0, right: 0, child: Center(child: IconButton(
+            tooltip: expanded ? '收起封面' : '展开封面', onPressed: toggle,
+            icon: DecoratedBox(decoration: BoxDecoration(color: Colors.black38, borderRadius: BorderRadius.circular(16)),
+              child: SizedBox(width: 52, height: 23, child: AnimatedRotation(turns: expanded ? .5 : 0,
+                duration: context.duration(220), child: const Icon(Icons.keyboard_arrow_down, color: Colors.white, size: 22)))),
+          ))),
+        ],
+        Positioned(top: top, left: 0, right: 0, child: Row(children: [
+          const BackButton(color: Colors.white), const Spacer(),
+          PopupMenuButton<String>(tooltip: '红包信息', icon: const Icon(Icons.more_horiz, color: Colors.white),
+            itemBuilder: (_) => [
+              PopupMenuItem<String>(enabled: false, child: Text('封面：${packet.coverName}')),
+              if (packet.sentAt != null) PopupMenuItem<String>(enabled: false,
+                  child: Text('发送时间：${timeLabel(packet.sentAt!)}')),
+              if (decorated) PopupMenuItem<String>(value: 'toggle',child: Text(expanded ? '收起封面' : '展开封面')),
+              const PopupMenuItem<String>(enabled: false,child: Text('模拟红包 · 无实际金额')),
+            ], onSelected: (_) => toggle()),
+        ])),
+      ]));
+  }
+
+  Widget receipt(DateTime? time, Color secondary) {
+    final sent = packet.sentAt;
+    final elapsed = time != null && sent != null ? time.difference(sent).inMinutes : -1;
+    final duration = elapsed > 0 ? '，${elapsed}分钟被领完' : '';
+    final summary = widget.replay ? '仅回放，不改变领取状态' : time == null ? '等待对方领取' :
+        '1个红包共${packet.amount}元$duration';
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+        child: Text(summary, style: TextStyle(fontSize: 13, color: secondary))),
+      Divider(height: 1, thickness: .5, color: Theme.of(context).dividerColor),
+      if (time != null && !widget.replay) Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        child: Row(children: [
+          _PacketAvatar(packet, recipient: true, size: 38), const SizedBox(width: 11),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(packet.recipient, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: context.ink, fontSize: 16)),
+            Text(timeLabel(time), style: TextStyle(color: secondary, fontSize: 12)),
+          ])),
+          Text('${packet.amount}元',style: TextStyle(fontSize: 15, color: context.ink)),
+        ])),
+      if (time != null && !widget.replay) Divider(height: 1, thickness: .5, color: Theme.of(context).dividerColor),
+    ]);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final cover = packet.cover;
-    final time = packet.received;
-    final background = context.night ? const Color(0xff241f1c) : const Color(0xfffffaf0);
-    return Scaffold(backgroundColor: background,
-      appBar: AppBar(leading: const BackButton(color: _gold),backgroundColor: cover.shade(context.night),
-        title: Text(replay ? '动画回放' : '模拟红包详情',style: const TextStyle(color: _gold))),
-      body: ColoredBox(color: background, child: SafeArea(top: false, child: SingleChildScrollView(
-        child: Column(children: [
-          Container(height: 84,width: double.infinity,decoration: BoxDecoration(color: cover.shade(context.night),
-            borderRadius: const BorderRadius.vertical(bottom: Radius.elliptical(260, 44))),
-            child: Icon(cover.icon,color: _gold,size: 38)),
-          const SizedBox(height: 30),
-          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            _SenderIcon(packet.mine),const SizedBox(width: 10),
-            Flexible(child: Text('${packet.sender}的模拟红包',style: TextStyle(color: context.ink,fontSize: 19))),
-          ]),
-          Padding(padding: const EdgeInsets.symmetric(horizontal: 28,vertical: 16),
-              child: Text(packet.greeting,textAlign: TextAlign.center,style: TextStyle(color: context.hint))),
-          const SizedBox(height: 12),
-          FittedBox(child: Text(packet.amount,style: TextStyle(fontSize: 56,fontWeight: FontWeight.w500,
-              color: context.night ? _gold : const Color(0xff926620)))),
-          Text('元 · 仅供模拟，无实际金额',style: TextStyle(color: context.hint)),
-          const SizedBox(height: 40),
-          const Divider(indent: 22,endIndent: 22),
-          ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-            leading: _SenderIcon(!packet.mine),title: Text(packet.recipient),
-            subtitle: Text(replay ? '仅回放，不改变领取状态' : time == null ? '等待对方领取' :
-                '已领取 · ${TimeOfDay.fromDateTime(time).format(context)}'),
-            trailing: Text(cover.label,style: TextStyle(color: context.hint))),
-          const SizedBox(height: 18),
-          if (packet.demo) Text('长按聊天中的红包卡片可打开调试工具', style: TextStyle(fontSize: 12,color: context.hint)),
-        ]),
-      ))));
+    final night = context.night;
+    final background = night ? const Color(0xff191919) : Colors.white;
+    final secondary = night ? const Color(0xff888888) : const Color(0xff777777);
+    final gold = night ? const Color(0xffcaa16a) : const Color(0xffab7c43);
+    final width = math.min(MediaQuery.sizeOf(context).width, 520.0);
+    return Scaffold(backgroundColor: background, body: ColoredBox(color: background,
+      child: SafeArea(top: false, child: SingleChildScrollView(child: Column(children: [
+        banner(width),
+        if (decorated) Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 19),
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Text('封面来自  ', style: TextStyle(fontSize: 13, color: secondary)),
+            Flexible(child: Text(packet.coverName, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: night ? const Color(0xff90a0ba) : const Color(0xff576b95), fontSize: 13))),
+          ])) else SizedBox(height: width * .14),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 16),child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          _PacketAvatar(packet, size: 21), const SizedBox(width: 7),
+          Flexible(child: Text('${packet.sender}发出的红包', maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: context.ink, fontSize: 17, fontWeight: FontWeight.w500))),
+          const SizedBox(width: 5),
+          Container(decoration: BoxDecoration(border: Border.all(color: gold, width: .7),
+              borderRadius: BorderRadius.circular(2)), padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Text(widget.replay ? '回放' : '模拟', style: TextStyle(fontSize: 10, color: gold))),
+        ])),
+        Padding(padding: const EdgeInsets.fromLTRB(20, 6, 20, 14), child: Text(packet.greeting,
+          textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: secondary))),
+        FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+            Text(packet.amount, style: TextStyle(fontSize: 54, height: 1.08, fontWeight: FontWeight.w600, color: gold)),
+            const SizedBox(width: 3), Text('元', style: TextStyle(fontSize: 15, color: gold)),
+          ])),
+        SizedBox(height: width * .113),
+        ValueListenableBuilder<DateTime?>(valueListenable: packet.receivedAt,
+          builder: (_, time, __) => receipt(time, secondary)),
+        Padding(padding: const EdgeInsets.symmetric(vertical: 30), child: Text('模拟红包 · 无实际金额',
+          style: TextStyle(fontSize: 12, color: secondary))),
+      ]))),
+    ));
   }
 }

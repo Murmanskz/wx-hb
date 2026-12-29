@@ -294,6 +294,9 @@ class _ChatState extends State<Chat> {
     if (packet != null) {
       packet.peerName = chat.name;
       packet.demo = chat.demo;
+      packet.senderAvatar = msg.mine ? widget.session.history.avatar : chat.avatar;
+      packet.recipientAvatar = msg.mine ? chat.avatar : widget.session.history.avatar;
+      packet.sentAt = msg.stamp;
     }
     final prior = index == 0 ? null : chat.messages[index - 1].stamp;
     final stamp = msg.stamp;
@@ -323,7 +326,10 @@ class _ChatState extends State<Chat> {
         ]),
       const SizedBox(height: 16),
       if (packet?.claimed == true) Padding(padding: const EdgeInsets.only(bottom: 16),
-        child: Text(chat.receipt(msg), style: TextStyle(color: context.hint, fontSize: 12))),
+        child: ReceiptNotice(text:chat.receipt(msg),onTap:(){
+          composer.currentState?.dismiss();
+          showEnvelope(context,packet!,slow:chat.slow);
+        })),
     ]);
   }
 

@@ -41,20 +41,50 @@ void main() {
     await t.enterText(find.byType(TextField).first, '12.3');
     await t.enterText(find.byType(TextField).last, '生日快乐');
     await t.pumpAndSettle();
-    await tap(t, find.text('星夜'));
+    await tap(t, find.text('红包封面'));
+    expect(find.text('我的红包封面'), findsOneWidget);
+    await tap(t, find.byTooltip('搜索封面'));
+    await t.enterText(find.byType(TextField), '星夜');
+    await t.pumpAndSettle();
+    await tap(t, find.text('使用'));
+    expect(find.text('星夜'), findsOneWidget);
     await tap(t, find.text('塞钱进红包'));
     for (final digit in '111111'.split('')) {
       await tap(t, find.text(digit));
     }
     expect(find.text('演示码不正确，请重试'), findsOneWidget);
-    for (final digit in '123456'.split('')) {
+    for (final digit in '12345'.split('')) {
       await tap(t, find.text(digit));
     }
+    await t.tap(find.text('6'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 450));
+    expect(find.text('正在发送模拟红包'), findsOneWidget);
+    await t.pump(const Duration(milliseconds: 650));
+    expect(find.text('模拟确认完成'), findsOneWidget);
+    await t.pump(const Duration(milliseconds: 350));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('packet-art-stars')), findsOneWidget);
     expect(find.text('生日快乐'), findsOneWidget);
     await tap(t, find.text('生日快乐'));
     expect(find.text('12.30'), findsOneWidget);
     expect(find.text('等待对方领取'), findsOneWidget);
     expect(find.text('开'), findsNothing);
+  });
+
+  testWidgets('等待中关闭确认面板不会延迟发送或误关编辑页', (t) async {
+    await compose(t);
+    await t.enterText(find.byType(TextField).first, '1.88');
+    await t.pumpAndSettle();
+    await tap(t, find.text('塞钱进红包'));
+    for (final digit in '123456'.split('')) {
+      await t.tap(find.text(digit));
+      await t.pump();
+    }
+    await tap(t, find.byTooltip('取消确认'));
+    await t.pump(const Duration(seconds:2));
+    expect(find.text('发模拟红包'),findsOneWidget);
+    expect(find.text('1.88'),findsWidgets);
   });
 
   testWidgets('取消确认后保留金额，退出编辑不产生新消息', (t) async {
@@ -77,7 +107,11 @@ void main() {
     await t.enterText(find.byType(TextField).first, '0.08');
     await t.enterText(find.byType(TextField).last, '春天见');
     await t.pumpAndSettle();
-    await tap(t, find.text('春日'));
+    await tap(t, find.text('红包封面'));
+    await tap(t, find.byTooltip('搜索封面'));
+    await t.enterText(find.byType(TextField), '春日');
+    await t.pumpAndSettle();
+    await tap(t, find.text('使用'));
     await tap(t, find.text('生成收到的红包'));
     await t.longPress(find.text('春天见'));
     await t.pumpAndSettle();
@@ -87,10 +121,20 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('已领取'), findsNothing);
     await tap(t, find.text('春天见'));
-    await tap(t, find.text('开'));
+    await t.tap(find.text('开'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 950));
+    expect(find.text('0.08'), findsNothing);
+    await t.pumpAndSettle();
+    expect(find.text('0.08'), findsOneWidget);
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();
     expect(find.text('已领取'), findsOneWidget);
+    expect(find.byKey(const ValueKey('packet-art-spring')), findsOneWidget);
+    await tap(t, find.byTooltip('查看领取详情'));
+    expect(find.text('0.08'), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
     await tap(t, find.text('恭喜发财，大吉大利'));
     expect(find.text('开'), findsOneWidget);
   });

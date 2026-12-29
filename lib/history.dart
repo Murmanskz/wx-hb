@@ -41,7 +41,8 @@ class Message {
 
   Map<String,dynamic> _payload() => {
     'id': id, 'kind': kind, 'text': text, 'quote': quote,
-    if (packet != null) ...{'cents': packet!.cents, 'greeting': packet!.greeting, 'cover': packet!.cover.name},
+    if (packet != null) ...{'cents': packet!.cents, 'greeting': packet!.greeting, 'cover': packet!.cover.name,
+      if (packet!.cover == Cover.custom) 'art':base64Encode(packet!.customArt!)},
     if (path != null) ...{'ext': path!.split('.').last.toLowerCase(), 'seconds': seconds},
   };
 
@@ -63,7 +64,8 @@ class Message {
     final mine = json['mine'] as bool;
     final attachment = json['path'] as String?;
     final packet = json['kind'] == 'packet' ? (Packet(cents: json['cents'],
-        greeting: json['greeting'], cover: Cover.values.byName(json['cover']), mine: mine)
+        greeting: json['greeting'], cover: Cover.values.byName(json['cover']), mine: mine,
+        customArt:json['art']==null?null:base64Decode(json['art']))
         ..received = _date(json['received'])) : null;
     return Message(json['text'], mine: mine, quote: json['quote'], packet: packet,
       id: json['id'], stamp: _date(json['stamp']), kind: json['kind'], seconds: json['seconds'] ?? 0,
@@ -177,8 +179,19 @@ class History {
       if (cents is! int || cents < 1 || cents > 20000 || !Cover.values.any((c) => c.name == cover)) {
         throw const FormatException('红包格式错误');
       }
+      Uint8List? art;
+      if (cover == Cover.custom.name) {
+        art = base64Decode(checked(body['art'],((maxCoverBytes+2)~/3)*4));
+        if (art.length < 24 || art.length > maxCoverBytes ||
+            !listEquals(art.sublist(0,8),const [137,80,78,71,13,10,26,10])) {
+          throw const FormatException('封面格式错误');
+        }
+        final header = ByteData.sublistView(art);
+        final width = header.getUint32(16), height = header.getUint32(20);
+        if (width < 1 || height < 1 || width > 480 || height > 640) throw const FormatException('封面尺寸错误');
+      }
       return Message.envelope(Packet(cents: cents, greeting: checked(body['greeting'],256),
-          cover: Cover.values.byName(cover)),time: now,id: id);
+          cover: Cover.values.byName(cover),customArt:art),time: now,id: id);
     }
     if (kind == 'text') {
       return Message(checked(body['text'],8192),id: id,stamp: now,

@@ -5,6 +5,17 @@ import 'package:lan_chat/history.dart';
 import 'package:lan_chat/packet_form.dart';
 
 void main() {
+  test('自制封面随红包同步，缺失或非图片的内容应拒绝', () async {
+    final bytes = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+    final msg = Message.envelope(Packet(cents: 18,cover: Cover.custom,customArt:bytes,mine:true));
+    final data = await msg.wire();
+    final history = History.memory();
+    final received = await history.decodeIncoming(data);
+    expect(received.packet!.customArt,bytes);
+    expect(received.packet!.cover,Cover.custom);
+    await expectLater(history.decodeIncoming({...data,'art':'AQID'}),throwsFormatException);
+  });
+
   test('关闭后恢复设备、草稿、已领取红包和待重发消息', () async {
     final dir = await Directory.systemTemp.createTemp('lan-history-');
     addTearDown(() => dir.delete(recursive: true));

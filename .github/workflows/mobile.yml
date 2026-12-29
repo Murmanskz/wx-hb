@@ -1,0 +1,83 @@
+name: 双端聊天应用
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mobile:
+    name: ${{ matrix.platform }} · 测试与打包
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            java: '17'
+            artifact: android-debug
+            output: build/app/outputs/flutter-apk/app-debug.apk
+          - platform: ohos
+            java: '21'
+            artifact: harmony-arm64-unsigned
+            output: ohos/entry/build/default/outputs/default/entry-default-unsigned.hap
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: subosito/flutter-action@v2
+        if: matrix.platform == 'android'
+        with:
+          flutter-version: '3.41.9'
+          cache: true
+      - uses: ErBWs/setup-ohos@4dbb63025116eb6165ceac58a4bf47cbdc5ac721
+        if: matrix.platform == 'ohos'
+        with:
+          version: '26.0.0.821'
+          cache: true
+      - name: 安装并核验鸿蒙 Flutter
+        if: matrix.platform == 'ohos'
+        run: |
+          sdk="$RUNNER_TEMP/flutter-ohos"
+          git clone --depth 1 --branch '3.41.9+ohos-1.0.4' https://gitcode.com/CPF-Flutter/flutter_flutter.git "$sdk"
+          test "$(git -C "$sdk" rev-parse HEAD)" = 4496580ac8668b23e2dfbd0b732c889f818e6e05
+          echo "$sdk/bin" >> "$GITHUB_PATH"
+          npm config set '@ohos:registry' https://repo.harmonyos.com/npm/
+      - name: 在临时目录生成原生宿主
+        run: |
+          flutter create --empty --no-pub --org com.lanternchat --project-name lan_chat --platforms=${{ matrix.platform }} "$RUNNER_TEMP/host"
+          cp -R "$RUNNER_TEMP/host/${{ matrix.platform }}" .
+          if [ ! -f lib/main.dart ]; then
+            echo '::notice::使用空白模板验证首轮交互测试，不发布模板包'
+            cp -R "$RUNNER_TEMP/host/lib" .
+            echo 'BASELINE=true' >> "$GITHUB_ENV"
+          fi
+          flutter pub get
+      - run: flutter analyze lib test
+      - run: flutter test --reporter expanded
+      - name: 构建调试包
+        if: env.BASELINE != 'true'
+        run: |
+          if [ '${{ matrix.platform }}' = android ]; then
+            flutter build apk --debug --no-pub
+          else
+            flutter build hap --no-pub --debug --no-codesign --target-platform ohos-arm64
+          fi
+      - uses: actions/upload-artifact@v4
+        if: env.BASELINE != 'true'
+        with:
+          name: ${{ matrix.artifact }}-${{ github.sha }}
+          path: ${{ matrix.output }}
+          if-no-files-found: error
+          retention-days: 14

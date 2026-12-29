@@ -3,6 +3,20 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:lan_chat/capture_access.dart';
 
 void main() {
+  test('空闲队列立即查询，异常后下一次查询不会被阻塞', () async {
+    var reads = 0;
+    final access = CaptureAccess(read: (_) async {
+      if (++reads == 1) throw StateError('首次查询失败');
+      return PermissionStatus.granted;
+    }, request: (_) async => fail('不应重复申请'));
+    final first = access.ensure(Permission.microphone);
+    expect(reads, 1);
+    await expectLater(first, throwsStateError);
+    final next = access.ensure(Permission.camera);
+    expect(reads, 2);
+    expect(await next, isTrue);
+  });
+
   test('已授权时不再弹窗，撤销后不能复用上次结果', () async {
     var status = PermissionStatus.granted;
     final access = CaptureAccess(read: (_) async => status,

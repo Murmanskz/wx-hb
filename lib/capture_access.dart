@@ -10,12 +10,20 @@ class CaptureAccess {
   CaptureAccess({required this.read, required this.request});
   final _Check read;
   final _Check request;
-  Future<void> _queue = Future.value();
+  Future<void>? _tail;
 
-  Future<bool> ensure(Permission permission, {bool ask = true}) {
-    final result = _queue.then((_) => _check(permission, ask));
-    _queue = result.then<void>((_) {}, onError: (Object _) {});
-    return result;
+  Future<bool> ensure(Permission permission, {bool ask = true}) async {
+    // 空闲时不保留已完成的 Future，避免下一次查询沿用旧的异步执行环境。
+    final previous = _tail;
+    final done = Completer<void>();
+    _tail = done.future;
+    try {
+      if (previous != null) await previous;
+      return await _check(permission, ask);
+    } finally {
+      if (identical(_tail, done.future)) _tail = null;
+      done.complete();
+    }
   }
 
   Future<bool> _check(Permission permission, bool ask) async {

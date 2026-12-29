@@ -70,7 +70,22 @@ jobs:
       - name: 核对原生插件注册清单
         run: python3 tool/check_plugins.py "${{ matrix.platform }}"
       - run: flutter analyze lib test
-      - run: flutter test --reporter expanded
+      - name: Flutter 回归测试
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! flutter test --reporter expanded 2>&1 | tee "$RUNNER_TEMP/flutter-tests.log"; then
+            # 在检查注释中列出失败用例，方便不具备日志下载权限的协作者定位。
+            python3 - "$RUNNER_TEMP/flutter-tests.log" <<'PY'
+          import re, sys
+          for line in open(sys.argv[1], encoding='utf-8', errors='replace'):
+              match = re.search(r'/(test/[\w/.-]+\.dart): (.+) \[E\]', line)
+              if match:
+                  title = match[2].replace('%', '%25').replace('\r', '%0D')
+                  print(f'::error file={match[1]}::{title}')
+          PY
+            exit 1
+          fi
       - name: 构建调试包
         run: |
           if [ '${{ matrix.platform }}' = android ]; then

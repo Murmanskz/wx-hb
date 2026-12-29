@@ -54,7 +54,7 @@ Future<Uint8List> _cropCover(XFile source) async {
   final buffer = await ui.ImmutableBuffer.fromUint8List(await source.readAsBytes());
   final codec = await ui.instantiateImageCodecWithSize(buffer,getTargetSize:(w,h) {
     final ratio = (1200 / (w > h ? w : h)).clamp(.00001,1.0);
-    return (width:(w*ratio).ceil(),height:(h*ratio).ceil());
+    return ui.TargetImageSize(width: (w * ratio).ceil(), height: (h * ratio).ceil());
   });
   try {
     final image = (await codec.getNextFrame()).image;

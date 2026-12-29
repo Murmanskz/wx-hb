@@ -9,11 +9,15 @@ import 'package:lan_chat/media.dart';
 void main() {
   test('录音启动失败才切换配置，松手后不重试', () async {
     final rates = <int>[];
+    final engines = <bool>[];
     await startVoiceCapture((config) async {
       rates.add(config.sampleRate);
+      engines.add(config.androidConfig.useLegacy);
+      expect(config.androidConfig.manageBluetooth, isFalse);
       if (rates.length == 1) throw PlatformException(code:'start_failed');
     }, () => true);
     expect(rates, [44100, 48000]);
+    expect(engines, [false, true]);
     rates.clear();
     var held = true;
     await expectLater(startVoiceCapture((config) async {

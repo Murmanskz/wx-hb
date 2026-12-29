@@ -4,12 +4,15 @@ Future<void> startVoiceCapture(Future<void> Function(RecordConfig) start,
     bool Function() stillHeld) async {
   try {
     await start(const RecordConfig(encoder: AudioEncoder.aacLc,
-        sampleRate: 44100, bitRate: 64000, numChannels: 1));
+        sampleRate: 44100, bitRate: 64000, numChannels: 1,
+        androidConfig: AndroidRecordConfig(manageBluetooth: false)));
   } on PlatformException catch (error) {
     if (!stillHeld() || error.code.toLowerCase().contains('permission')) rethrow;
-    // 部分设备的 AAC 编码器只接受标准媒体采样率或双声道配置。
+    // Android 改用系统 MediaRecorder，两个平台均切换到备用 AAC 配置。
     await start(const RecordConfig(encoder: AudioEncoder.aacLc,
-        sampleRate: 48000, bitRate: 128000, numChannels: 2));
+        sampleRate: 48000, bitRate: 128000, numChannels: 2,
+        androidConfig: AndroidRecordConfig(useLegacy: true, manageBluetooth: false,
+            audioSource: AndroidAudioSource.mic)));
   }
 }
 
@@ -104,6 +107,8 @@ class _VoiceButtonState extends State<VoiceButton> with WidgetsBindingObserver {
       stage = '准备录音文件';
       await _PlayableState.stopActive();
       file = await _temporary('m4a');
+      await file.parent.create(recursive: true);
+      // 一些系统录音器要求自行创建输出文件，因此只创建父目录。
       if (!mounted || release.isCompleted) return;
       final target = file.path;
       stage = '启动录音';
@@ -163,7 +168,16 @@ class _VoiceButtonState extends State<VoiceButton> with WidgetsBindingObserver {
       if (mounted && !_aborted) _notify(context, '录音未生成有效音频文件，请重新录制');
     } catch (error) {
       final code = error is PlatformException ? error.code : error.runtimeType.toString();
-      if (mounted && !_aborted) _notify(context, '${stage}失败（$code）');
+      if (mounted && !_aborted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content:Text('${stage}失败（$code）'),
+            duration:const Duration(seconds:6),action:SnackBarAction(label:'复制错误',onPressed:(){
+              final reason = error is PlatformException ? error.message ?? '' : '';
+              final safe = reason.replaceAll(RegExp(r'/[^\s]+'), '[路径]');
+              Clipboard.setData(ClipboardData(text:'${Platform.operatingSystem} · $stage · $code · $safe'));
+            })));
+      }
     } finally {
       _end();
       try {

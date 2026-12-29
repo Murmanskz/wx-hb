@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import subprocess
 import xml.etree.ElementTree as ET
 
 
@@ -46,6 +47,38 @@ def write_json(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n')
 
 
+def adapt_recorder(path):
+    # Flutter 的 StandardMethodCodec 将 Dart Map 解为映射。不能用 Record 的下标取参。
+    source = path.read_text()
+    def replace(old, new):
+        nonlocal source
+        if source.count(old) != 1:
+            raise ValueError(f'录音插件结构变化：{old}')
+        source = source.replace(old, new)
+
+    replace('const args = call.args as Record<string, Object>;\n    '
+            "const recorderId = args?.['recorderId'] as string;",
+            "const recorderId: string = call.argument('recorderId');\n"
+            "    if (!recorderId) {\n"
+            "      result.error('missing_recorder_id', 'Missing recorderId', null);\n"
+            "      return;\n    }")
+    replace('this.onStart(recorderId, args, result);', 'this.onStart(recorderId, call, result);')
+    replace('args: Record<string, Object>,', 'call: MethodCall,')
+    replace("args?.['request'] as boolean ?? true", "(call.argument('request') as boolean) ?? true")
+    replace("args?.['encoder'] as string", "call.argument('encoder') as string")
+    for key in ('path', 'encoder', 'bitRate', 'sampleRate', 'numChannels'):
+        kind = 'string' if key in ('path', 'encoder') else 'number'
+        replace(f"args['{key}'] as {kind}", f"call.argument('{key}') as {kind}")
+    replace('this.startRecording(rec, path, encoder, bitRate, sampleRate, numChannels)',
+            "if (!path) {\n      result.error('missing_path', 'Missing output path', null);\n"
+            "      return;\n    }\n"
+            '    this.startRecording(rec, path, encoder, bitRate, sampleRate, numChannels)')
+    replace("result.error('start_failed', err.message, null);",
+            "result.error(`start_failed_${(err as BusinessError).code ?? 0}`, err.message, null);")
+    source = "import type { BusinessError } from '@kit.BasicServicesKit';\n" + source
+    path.write_text(source)
+
+
 def ohos_dependencies():
     # 直接依赖各端实现，不能只写 overrides，否则 Flutter 不会自动注册非默认平台插件。
     repo = 'https://gitcode.com/CPF-Flutter/flutter_packages.git'
@@ -62,10 +95,14 @@ def ohos_dependencies():
         'url': 'https://gitcode.com/CPF-Flutter/flutter_permission_handler.git',
         'ref': 'c93847f008e387647311f4036bc705a4fc0b9560', 'path': 'permission_handler_ohos',
     }}
-    plugins['record_ohos'] = {'git': {
-        'url': 'https://github.com/iptton-ai/record_ohos.git',
-        'ref': '4396313abb9aa24271bc30a2a6f85415480825f4',
-    }}
+    # 在运行器内适配锁定版本，不改全局 pub 缓存或其他项目。
+    recorder = Path('vendor/record_ohos')
+    ref = '4396313abb9aa24271bc30a2a6f85415480825f4'
+    subprocess.run(['git', 'clone', '--no-checkout',
+                    'https://github.com/iptton-ai/record_ohos.git', str(recorder)], check=True)
+    subprocess.run(['git', 'checkout', '--detach', ref], cwd=recorder, check=True)
+    adapt_recorder(recorder / 'ohos/src/main/ets/RecordPlugin.ets')
+    plugins['record_ohos'] = {'path': str(recorder)}
     pubspec = Path('pubspec.yaml')
     source = pubspec.read_text()
     marker = '\ndependencies:\n'

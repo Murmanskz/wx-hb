@@ -60,9 +60,9 @@ jobs:
           cp -R "$RUNNER_TEMP/host/${{ matrix.platform }}" .
           python3 tool/configure_host.py "${{ matrix.platform }}"
           if [ '${{ matrix.platform }}' = ohos ]; then
-            # 此版本上游缺失示例应用的 ICU 数据，permission_handler_ohos 本身不使用它。
+            # 鸿蒙插件仓库缺失部分示例应用的 LFS 对象。只排除示例目录，保留运行库和插件资源。
             GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=lfs.fetchexclude \
-              GIT_CONFIG_VALUE_0='permission_handler/example/ohos/dta/icudtl.dat' \
+              GIT_CONFIG_VALUE_0='**/example/**,**/examples/**' \
               flutter pub get
           else
             flutter pub get

@@ -3,10 +3,28 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lan_chat/media.dart';
 
 void main() {
+  test('录音启动失败才切换配置，松手后不重试', () async {
+    final rates = <int>[];
+    await startVoiceCapture((config) async {
+      rates.add(config.sampleRate);
+      if (rates.length == 1) throw PlatformException(code:'start_failed');
+    }, () => true);
+    expect(rates, [44100, 48000]);
+    rates.clear();
+    var held = true;
+    await expectLater(startVoiceCapture((config) async {
+      rates.add(config.sampleRate);
+      held = false;
+      throw PlatformException(code:'start_failed');
+    }, () => held), throwsA(isA<PlatformException>()));
+    expect(rates, [44100]);
+  });
+
   test('文件类型忽略大小写，但拒绝伪装后缀、空媒体和超过 16 MiB 的内容', () {
     expect(mediaIssue('video', '/tmp/周末.MP4', 16777216), isNull);
     expect(mediaIssue('camera', '/tmp/照片.jpg', 18), isNull);

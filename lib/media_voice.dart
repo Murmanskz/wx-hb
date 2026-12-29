@@ -1,5 +1,18 @@
 part of 'media.dart';
 
+Future<void> startVoiceCapture(Future<void> Function(RecordConfig) start,
+    bool Function() stillHeld) async {
+  try {
+    await start(const RecordConfig(encoder: AudioEncoder.aacLc,
+        sampleRate: 44100, bitRate: 64000, numChannels: 1));
+  } on PlatformException catch (error) {
+    if (!stillHeld() || error.code.toLowerCase().contains('permission')) rethrow;
+    // 部分设备的 AAC 编码器只接受标准媒体采样率或双声道配置。
+    await start(const RecordConfig(encoder: AudioEncoder.aacLc,
+        sampleRate: 48000, bitRate: 128000, numChannels: 2));
+  }
+}
+
 Future<void> prepareVoice(BuildContext context) async {
   try {
     final allowed = await captureAccess.ensure(Permission.microphone);
@@ -76,6 +89,7 @@ class _VoiceButtonState extends State<VoiceButton> with WidgetsBindingObserver {
     AudioRecorder? recorder;
     File? file;
     bool sent = false;
+    var stage = '权限查询';
     try {
       final allowed = await captureAccess.ensure(Permission.microphone, ask: false);
       if (!mounted) return;
@@ -87,17 +101,31 @@ class _VoiceButtonState extends State<VoiceButton> with WidgetsBindingObserver {
         _notify(context, '请重新按住说话');
         return;
       }
+      stage = '准备录音文件';
       await _PlayableState.stopActive();
       file = await _temporary('m4a');
       if (!mounted || release.isCompleted) return;
-      recorder = AudioRecorder();
-      await recorder.start(const RecordConfig(encoder: AudioEncoder.aacLc,
-          sampleRate: 44100, bitRate: 64000, numChannels: 1), path: file.path);
+      final target = file.path;
+      stage = '启动录音';
+      bool held() => mounted && !release.isCompleted && ModalRoute.of(context)?.isCurrent == true;
+      await startVoiceCapture((config) async {
+        final old = recorder;
+        if (old != null) {
+          recorder = null;
+          await old.dispose();
+        }
+        if (!held()) return;
+        final current = recorder = AudioRecorder();
+        await current.start(config, path: target);
+      }, held);
+      final active = recorder;
+      if (active == null) return;
       // 权限弹窗、应用退后台或松手可能先于平台异步启动完成。
-      if (!mounted || release.isCompleted) {
-        await recorder.cancel();
+      if (!held()) {
+        await active.cancel();
         return;
       }
+      stage = '录音计时';
       _clock.start();
       setState(() => _recording = true);
       _overlay = OverlayEntry(builder: _hud);
@@ -112,11 +140,13 @@ class _VoiceButtonState extends State<VoiceButton> with WidgetsBindingObserver {
       await release.future;
       final seconds = voiceDuration(_clock.elapsedMilliseconds, cancelled: _cancel || _aborted);
       if (seconds == 0) {
-        await recorder.cancel();
+        await active.cancel();
         if (mounted && !_cancel && !_aborted) _notify(context, '说话时间太短');
         return;
       }
-      final path = await recorder.stop();
+      stage = '停止录音';
+      final path = await active.stop();
+      stage = '读取录音文件';
       var output = file;
       if (path != null && path.isNotEmpty) {
         final saved = File(path.startsWith('file://') ? Uri.parse(path).toFilePath() : path);
@@ -126,12 +156,14 @@ class _VoiceButtonState extends State<VoiceButton> with WidgetsBindingObserver {
         throw const FormatException('录音文件无效');
       }
       if (!mounted || _aborted || ModalRoute.of(context)?.isCurrent != true) return;
+      stage = '发送语音';
       widget.onSend(output.path, seconds);
       sent = true;
     } on FormatException {
       if (mounted && !_aborted) _notify(context, '录音未生成有效音频文件，请重新录制');
-    } catch (_) {
-      if (mounted && !_aborted) _notify(context, _recording ? '录音保存失败，请重试' : '麦克风启动失败，请检查系统麦克风开关或其他应用占用');
+    } catch (error) {
+      final code = error is PlatformException ? error.code : error.runtimeType.toString();
+      if (mounted && !_aborted) _notify(context, '${stage}失败（$code）');
     } finally {
       _end();
       try {

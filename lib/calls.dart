@@ -11,7 +11,10 @@ typedef _Send = Future<void> Function(String peer, Map<String, dynamic> data);
 
 /// 邀请与 SDP/ICE 通过已有的设备直连通道传递，不接入公共信令或穿透服务。
 class Calls {
-  Calls({required this.navigator, required this.send, required this.nameOf});
+  Calls({required this.navigator, required this.send, required this.nameOf, CaptureAccess? access})
+      : access = access ?? captureAccess;
+  final CaptureAccess access;
+  bool _preparing = false;
 
   final GlobalKey<NavigatorState> navigator;
   final _Send send;
@@ -20,7 +23,7 @@ class Calls {
   bool _disposed = false;
   final _finished = <(String, String)>{};
 
-  bool get busy => _active != null;
+  bool get busy => _preparing || _active != null;
 
   void _notice(String message) {
     final context = navigator.currentContext;
@@ -56,6 +59,25 @@ class Calls {
       _notice('已有通话进行中');
       return;
     }
+    // 主叫授权不占用对端的响铃和信令超时时间，接听前不启动采集。
+    _preparing = true;
+    try {
+      if (!await access.ensure(Permission.microphone)) {
+        _notice('未授予麦克风权限');
+        return;
+      }
+      if (_disposed) return;
+      if (video && !await access.ensure(Permission.camera)) {
+        _notice('未授予相机权限');
+        return;
+      }
+    } catch (_) {
+      _notice('无法读取系统授权状态，请重试');
+      return;
+    } finally {
+      _preparing = false;
+    }
+    if (_disposed || navigator.currentState == null) return;
     final random = Random.secure();
     final id = List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
     final call = _show(peer, id, video, false);
@@ -89,7 +111,8 @@ class Calls {
           _ => '对方已挂断',
         });
       case 'accept':
-        if (!call.incoming && !call.accepted) await call.connect();
+        // 接听回执仅表示收到，不等待权限、设备初始化及下一轮信令。
+        if (!call.incoming && !call.accepted) unawaited(call.connect());
       case 'offer':
       case 'answer':
       case 'ice':
@@ -221,12 +244,12 @@ class _Session extends ChangeNotifier {
     timeout?.cancel();
     timeout = Timer(const Duration(seconds: 45), () => finish(reason: '通话连接超时'));
     try {
-      if (!await captureAccess.ensure(Permission.microphone)) {
+      if (!await owner.access.ensure(Permission.microphone, ask: incoming)) {
         finish(reason: '未授予麦克风权限');
         return;
       }
       if (ended) return;
-      if (video && !await captureAccess.ensure(Permission.camera)) {
+      if (video && !await owner.access.ensure(Permission.camera, ask: incoming)) {
         finish(reason: '未授予相机权限');
         return;
       }

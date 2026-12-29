@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:lan_chat/capture_access.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lan_chat/calls.dart';
 
@@ -6,10 +9,12 @@ void main() {
   late Calls calls;
   late List<Map<String, dynamic>> sent;
 
-  Future<void> start(WidgetTester t) async {
+  Future<void> start(WidgetTester t, {CaptureAccess? access}) async {
     sent = [];
     final key = GlobalKey<NavigatorState>();
     calls = Calls(
+      access: access ?? CaptureAccess(read: (_) async => PermissionStatus.granted,
+          request: (_) async => fail('已授权时不能再次申请')),
       navigator: key,
       send: (peer, data) async => sent.add({'peer': peer, ...data}),
       nameOf: (peer) => '联系人$peer',
@@ -22,6 +27,45 @@ void main() {
   }
 
   const invite = {'op': 'invite', 'id': 'abc', 'video': true};
+
+  testWidgets('主叫先确认授权，审批中不发送邀请，拒绝相机不呼出', (t) async {
+    final decision = Completer<PermissionStatus>();
+    await start(t, access: CaptureAccess(read: (permission) async {
+      if (permission == Permission.camera) return decision.future;
+      return PermissionStatus.granted;
+    }, request: (_) async => fail('不重复申请')));
+    final pending = calls.dial('乙', video: true);
+    await t.pump();
+    expect(sent, isEmpty);
+    decision.complete(PermissionStatus.permanentlyDenied);
+    await pending;
+    await t.pumpAndSettle();
+    expect(sent, isEmpty);
+    expect(calls.busy, isFalse);
+    expect(find.text('未授予相机权限'), findsOneWidget);
+  });
+
+  testWidgets('收到接听后立即确认信令，不等待主叫设备初始化', (t) async {
+    final status = Completer<PermissionStatus>();
+    var reads = 0;
+    await start(t, access: CaptureAccess(read: (_) async {
+      if (++reads == 1) return PermissionStatus.granted;
+      return status.future;
+    }, request: (_) async => fail('接听后不应二次弹窗')));
+    await calls.dial('乙', video:false);
+    await t.pumpAndSettle();
+    var acknowledged = false;
+    final accepted = calls.receive('乙', {'op':'accept','id':sent.first['id']})
+        .then((_) => acknowledged = true);
+    await t.pump();
+    expect(acknowledged, isTrue);
+    expect(reads, 2);
+    status.complete(PermissionStatus.denied);
+    await accepted;
+    await t.pumpAndSettle();
+    expect(calls.busy,isFalse);
+    expect(sent.last['op'],'end');
+  });
 
   testWidgets('来电在接听前不能开启设备、处理对端媒体或自动接受', (t) async {
     await start(t);

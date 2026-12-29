@@ -79,7 +79,8 @@ class AppearanceButton extends StatelessWidget {
 }
 
 class ChatApp extends StatefulWidget {
-  const ChatApp({super.key, required this.home});
+  const ChatApp({super.key, required this.home, this.navigatorKey});
+  final GlobalKey<NavigatorState>? navigatorKey;
   final Widget home;
   @override
   State<ChatApp> createState() => _ChatAppState();
@@ -101,7 +102,7 @@ class _ChatAppState extends State<ChatApp> with RestorationMixin {
   }
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: '邻聊', debugShowCheckedModeBanner: false,
+    title: '邻聊', navigatorKey: widget.navigatorKey, debugShowCheckedModeBanner: false,
     theme: chatTheme(Brightness.light), darkTheme: chatTheme(Brightness.dark),
     themeMode: ThemeMode.values[mode.value], home: widget.home,
     themeAnimationDuration: const Duration(milliseconds: 180),

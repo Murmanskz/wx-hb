@@ -1,0 +1,168 @@
+part of 'media.dart';
+
+int voiceDuration(int elapsedMs, {required bool cancelled}) {
+  if (cancelled || elapsedMs < 1000) return 0;
+  return math.min(60, (elapsedMs / 1000).round());
+}
+
+class VoiceButton extends StatefulWidget {
+  const VoiceButton({super.key, required this.onSend});
+  final void Function(String path, int seconds) onSend;
+
+  @override
+  State<VoiceButton> createState() => _VoiceButtonState();
+}
+
+class _VoiceButtonState extends State<VoiceButton> with WidgetsBindingObserver {
+  final _clock = Stopwatch();
+  Timer? _ticker;
+  OverlayEntry? _overlay;
+  Completer<void>? _released;
+  bool _cancel = false;
+  bool _aborted = false;
+  bool _recording = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _end(abort: true);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _end(abort: true);
+    super.dispose();
+  }
+
+  void _end({bool abort = false}) {
+    if (abort) _aborted = true;
+    final pending = _released;
+    if (pending == null || pending.isCompleted) return;
+    _ticker?.cancel();
+    _clock.stop();
+    _overlay?.remove();
+    _overlay?.dispose();
+    _overlay = null;
+    pending.complete();
+  }
+
+  void _move(LongPressMoveUpdateDetails details) {
+    final cancel = details.offsetFromOrigin.dy < -56;
+    if (cancel == _cancel || _released?.isCompleted != false) return;
+    setState(() => _cancel = cancel);
+    _overlay?.markNeedsBuild();
+  }
+
+  Future<void> _start() async {
+    if (_released != null) return;
+    final release = _released = Completer<void>();
+    _aborted = _cancel = false;
+    _clock.reset();
+    AudioRecorder? recorder;
+    File? file;
+    bool sent = false;
+    try {
+      final permission = await Permission.microphone.request();
+      if (!mounted) return;
+      if (!permission.isGranted) {
+        _notify(context, '请在应用设置中允许使用麦克风');
+        return;
+      }
+      if (release.isCompleted) {
+        _notify(context, '请重新按住说话');
+        return;
+      }
+      await _PlayableState.stopActive();
+      file = await _temporary('m4a');
+      if (!mounted || release.isCompleted) return;
+      recorder = AudioRecorder();
+      await recorder.start(const RecordConfig(encoder: AudioEncoder.aacLc,
+          sampleRate: 44100, bitRate: 64000, numChannels: 1), path: file.path);
+      // 权限弹窗、应用退后台或松手可能先于平台异步启动完成。
+      if (!mounted || release.isCompleted) {
+        await recorder.cancel();
+        return;
+      }
+      _clock.start();
+      setState(() => _recording = true);
+      _overlay = OverlayEntry(builder: _hud);
+      Overlay.of(context).insert(_overlay!);
+      _ticker = Timer.periodic(const Duration(milliseconds: 200), (_) {
+        if (_clock.elapsed.inSeconds >= 60 || !mounted || ModalRoute.of(context)?.isCurrent != true) {
+          _end(abort: !mounted || ModalRoute.of(context)?.isCurrent != true);
+        } else {
+          _overlay?.markNeedsBuild();
+        }
+      });
+      await release.future;
+      final seconds = voiceDuration(_clock.elapsedMilliseconds, cancelled: _cancel || _aborted);
+      if (seconds == 0) {
+        await recorder.cancel();
+        if (mounted && !_cancel && !_aborted) _notify(context, '说话时间太短');
+        return;
+      }
+      final path = await recorder.stop();
+      if (path == null || !await file.exists() || mediaIssue('voice', file.path, await file.length()) != null) {
+        throw const FormatException('录音文件无效');
+      }
+      if (!mounted || _aborted || ModalRoute.of(context)?.isCurrent != true) return;
+      widget.onSend(file.path, seconds);
+      sent = true;
+    } catch (_) {
+      if (mounted && !_aborted) _notify(context, '录音失败，请检查麦克风权限或其他音频应用');
+    } finally {
+      _end();
+      try {
+        await recorder?.dispose();
+      } catch (_) {
+        // 平台中断录音时可能已释放录音器。
+      }
+      if (!sent && file != null) {
+        try {
+          if (await file.exists()) await file.delete();
+        } on FileSystemException {
+          // 位于应用缓存目录，系统可在后续回收。
+        }
+      }
+      _released = null;
+      if (mounted) setState(() => _recording = false);
+    }
+  }
+
+  Widget _hud(BuildContext context) {
+    final elapsed = _clock.elapsed.inSeconds;
+    return IgnorePointer(child: Center(child: Material(
+      color: _cancel ? const Color(0xffbd4343) : const Color(0xdd252525),
+      borderRadius: BorderRadius.circular(15),
+      child: Padding(padding: const EdgeInsets.all(20), child: Column(
+        mainAxisSize: MainAxisSize.min, children: [
+          Icon(_cancel ? Icons.delete_outline : Icons.mic, size: 46, color: Colors.white),
+          Text(elapsed >= 50 ? '还剩 ${60 - elapsed} 秒' : '$elapsed″',
+              style: const TextStyle(color: Colors.white, fontSize: 18)),
+          const SizedBox(height: 8),
+          Text(_cancel ? '松开取消' : '松开发送，上滑取消', style: const TextStyle(color: Colors.white)),
+        ],
+      )),
+    )));
+  }
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onLongPressStart: (_) => _start(),
+    onLongPressMoveUpdate: _move,
+    onLongPressEnd: (_) => _end(),
+    onLongPressCancel: () => _end(abort: true),
+    child: Container(height: 40, alignment: Alignment.center,
+      decoration: BoxDecoration(color: _recording ? Theme.of(context).dividerColor : context.field,
+          borderRadius: BorderRadius.circular(5)),
+      child: Text(!_recording ? '按住说话' : _cancel ? '松开取消' : '松开发送',
+          style: TextStyle(color: context.ink, fontSize: 16, fontWeight: FontWeight.w600))),
+  );
+}

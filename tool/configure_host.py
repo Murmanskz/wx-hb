@@ -1,0 +1,144 @@
+"""只改动 Actions 刚生成的宿主和临时工作副本，不需要本机平台工程。"""
+import argparse
+import json
+from pathlib import Path
+import re
+import xml.etree.ElementTree as ET
+
+
+def android():
+    main = Path('android/app/src/main')
+    manifest = main / 'AndroidManifest.xml'
+    namespace = 'http://schemas.android.com/apk/res/android'
+    ET.register_namespace('android', namespace)
+    attr = '{' + namespace + '}'
+    tree = ET.parse(manifest)
+    root = tree.getroot()
+    app = root.find('application')
+    app.set(attr + 'label', '邻聊')
+    # 不将本机身份、历史和附件随 Android 自动云备份迁移。
+    app.set(attr + 'allowBackup', 'false')
+    app.set(attr + 'fullBackupContent', 'false')
+    app.set(attr + 'dataExtractionRules', '@xml/local_only')
+    rules = ET.Element('data-extraction-rules')
+    for channel in ('cloud-backup', 'device-transfer'):
+        element = ET.SubElement(rules, channel)
+        for domain in ('root', 'file', 'database', 'sharedpref', 'external',
+                       'device_root', 'device_file', 'device_database', 'device_sharedpref'):
+            ET.SubElement(element, 'exclude', domain=domain, path='.')
+    target = main / 'res/xml/local_only.xml'
+    target.parent.mkdir(parents=True, exist_ok=True)
+    ET.indent(rules)
+    ET.ElementTree(rules).write(target, encoding='utf-8', xml_declaration=True)
+    for permission in ('INTERNET', 'ACCESS_NETWORK_STATE', 'CHANGE_NETWORK_STATE',
+                       'RECORD_AUDIO', 'CAMERA', 'MODIFY_AUDIO_SETTINGS'):
+        root.insert(0, ET.Element('uses-permission', {attr + 'name': 'android.permission.' + permission}))
+    # 无摄像头/麦克风的设备仍可使用文字聊天。相册交给系统选择器，不索取媒体库权限。
+    for feature in ('camera', 'camera.autofocus', 'microphone'):
+        root.insert(0, ET.Element('uses-feature', {
+            attr + 'name': 'android.hardware.' + feature, attr + 'required': 'false',
+        }))
+    ET.indent(tree)
+    tree.write(manifest, encoding='utf-8', xml_declaration=True)
+
+
+def write_json(path, data):
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n')
+
+
+def ohos_dependencies():
+    # 直接依赖各端实现，不能只写 overrides，否则 Flutter 不会自动注册非默认平台插件。
+    repo = 'https://gitcode.com/CPF-Flutter/flutter_packages.git'
+    plugins = {}
+    for name, ref in {
+        'path_provider': 'd4e49daa0acbd0bc419d58b1da27d64d44fab54b',
+        'image_picker': '1af98579e1a95d4fca19e422d26f5b6856ac38ba',
+        'video_player': '019f37559c0f359763910cf3cc1489092747d02e',
+    }.items():
+        plugins[name + '_ohos'] = {'git': {
+            'url': repo, 'ref': ref, 'path': f'packages/{name}/{name}_ohos',
+        }}
+    plugins['permission_handler_ohos'] = {'git': {
+        'url': 'https://gitcode.com/CPF-Flutter/flutter_permission_handler.git',
+        'ref': 'c93847f008e387647311f4036bc705a4fc0b9560', 'path': 'permission_handler_ohos',
+    }}
+    plugins['record_ohos'] = {'git': {
+        'url': 'https://github.com/iptton-ai/record_ohos.git',
+        'ref': '4396313abb9aa24271bc30a2a6f85415480825f4',
+    }}
+    pubspec = Path('pubspec.yaml')
+    source = pubspec.read_text()
+    marker = '\ndependencies:\n'
+    if source.count(marker) != 1:
+        raise ValueError('未找到唯一 dependencies 块')
+    additions = ''.join(f'  {name}: {json.dumps(spec)}\n' for name, spec in plugins.items())
+    pubspec.write_text(source.replace(marker, marker + additions))
+    # video_player_ohos 通过相对路径引用同仓的代码生成器，使用等版 pub 包避免路径冲突。
+    overrides = {
+        'pigeon': '26.0.5',
+        'flutter_webrtc': {'git': {
+            'url': 'https://github.com/myxk1792/flutter-webrtc.git',
+            'ref': 'b6fe31f6928d831d4ab81b2f56c6e67eb8140301',
+        }},
+    }
+    with Path('pubspec_overrides.yaml').open('x') as stream:
+        json.dump({'dependency_overrides': overrides}, stream, indent=2)
+
+
+def ohos():
+    main = Path('ohos/entry/src/main')
+    path = main / 'module.json5'
+    # 当前固定模板仅在 requestPermissions 数组含 JSON5 尾逗号。
+    config = json.loads(re.sub(r',\s*\]', ']', path.read_text()))
+    module = config['module']
+    # 鸿蒙默认不启用 BackupExtensionAbility；模板变更时阻止自动加入数据备份。
+    if any(extension.get('type') == 'backup' for extension in module.get('extensionAbilities', [])):
+        raise ValueError('鸿蒙宿主启用了备份能力，需先排除身份、消息和附件')
+    permissions = module.setdefault('requestPermissions', [])
+    for name in ('ohos.permission.INTERNET', 'ohos.permission.GET_NETWORK_INFO'):
+        if not any(item['name'] == name for item in permissions):
+            permissions.append({'name': name})
+    reasons = {
+        'CAMERA': ('拍照、拍摄视频或视频通话时使用相机', 'Use the camera for photos, videos and video calls.'),
+        'MICROPHONE': ('录制语音、拍摄视频或通话时使用麦克风', 'Use the microphone for voice messages, videos and calls.'),
+    }
+    for perm in reasons:
+        permissions.append({
+            'name': 'ohos.permission.' + perm,
+            'reason': '$string:lan_' + perm.lower(),
+            'usedScene': {'abilities': [module['mainElement']], 'when': 'inuse'},
+        })
+    write_json(path, config)
+
+    for root, label in [(main, 'EntryAbility_label'), (Path('ohos/AppScope'), 'app_name')]:
+        for locale in ['base', 'zh_CN', 'en_US']:
+            path = root / 'resources' / locale / 'element/string.json'
+            if locale != 'base' and not path.exists():
+                continue
+            resources = json.loads(path.read_text())
+            for item in resources['string']:
+                if item['name'] == label:
+                    item['value'] = '邻聊'
+            if root == main:
+                for permission, texts in reasons.items():
+                    resources['string'].append({'name': 'lan_' + permission.lower(),
+                                                'value': texts[1 if locale == 'en_US' else 0]})
+            write_json(path, resources)
+
+    ability = main / 'ets/entryability/EntryAbility.ets'
+    source = ability.read_text()
+    marker = 'GeneratedPluginRegistrant.registerWith(flutterEngine)'
+    if source.count(marker) != 1:
+        raise ValueError('Flutter 模板 EntryAbility 已变化，请重新核对录音插件上下文')
+    source = source.replace(marker, marker + ';\n    RecordPlugin.abilityContext = this.context')
+    ability.write_text("import RecordPlugin from 'record_ohos';\n" + source)
+    ohos_dependencies()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('platform', choices=['android', 'ohos'])
+    if parser.parse_args().platform == 'android':
+        android()
+    else:
+        ohos()

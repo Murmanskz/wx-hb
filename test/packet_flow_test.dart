@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lan_chat/main.dart' as app;
+import 'package:lan_chat/history.dart';
 
 void main() {
   Future<void> tap(WidgetTester t, Finder target) async {
@@ -13,7 +14,7 @@ void main() {
     t.view.devicePixelRatio = 3;
     addTearDown(t.view.resetPhysicalSize);
     addTearDown(t.view.resetDevicePixelRatio);
-    app.main();
+    await t.pumpWidget(app.Launch(loadHistory: () async => History.memory()));
     await t.pumpAndSettle();
     await tap(t, find.text('小明'));
   }

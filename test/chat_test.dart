@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lan_chat/main.dart' as app;
+import 'package:lan_chat/history.dart';
 
 void main() {
   Future<void> enterChat(WidgetTester tester) async {
@@ -8,7 +9,7 @@ void main() {
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    app.main();
+    await tester.pumpWidget(app.Launch(loadHistory: () async => History.memory()));
     await tester.pumpAndSettle();
     expect(find.text('小明'), findsOneWidget, reason: '应显示演示会话');
     await tester.tap(find.text('小明'));
@@ -39,7 +40,7 @@ void main() {
     final platform = tester.binding.platformDispatcher;
     addTearDown(platform.clearPlatformBrightnessTestValue);
     platform.platformBrightnessTestValue = Brightness.light;
-    app.main();
+    await tester.pumpWidget(app.Launch(loadHistory: () async => History.memory()));
     await tester.pumpAndSettle();
     for (final mode in ['深色', '跟随系统']) {
       await tester.tap(find.byTooltip('外观'));

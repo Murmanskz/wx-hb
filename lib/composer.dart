@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'appearance.dart';
+import 'media.dart';
 
 void notice(BuildContext context, String text) {
   ScaffoldMessenger.of(context)
@@ -12,7 +14,10 @@ enum _Panel { none, emoji, more, voice }
 
 class Composer extends StatefulWidget {
   const Composer({super.key, required this.draft, required this.quote,
-    required this.keyboardHeight, required this.onPacket, required this.onDraft, required this.cancelQuote, required this.onSend});
+    required this.keyboardHeight, required this.onPacket, required this.onDraft, required this.cancelQuote, required this.onSend,
+    required this.onTool, required this.onVoice});
+  final ValueChanged<String> onTool;
+  final void Function(String path,int seconds) onVoice;
   final VoidCallback onPacket;
   final double keyboardHeight;
   final String draft;
@@ -107,11 +112,9 @@ class ComposerState extends State<Composer> {
     control(voice ? '键盘输入' : '语音输入', voice ? Icons.keyboard_outlined : Icons.record_voice_over_outlined,
         () => toggle(_Panel.voice)),
     Expanded(child: Padding(padding: const EdgeInsets.symmetric(vertical: 3),
-      child: voice ? Material(color: context.field, borderRadius: BorderRadius.circular(5),
-        child: InkWell(onTap: unavailableVoice, onLongPress: unavailableVoice,
-          child: SizedBox(height: 40, child: Center(child: Text('按住说话',
-            style: TextStyle(color: context.ink, fontSize: 16, fontWeight: FontWeight.w600))))))
+      child: voice ? VoiceButton(onSend:widget.onVoice)
       : TextField(controller: input, focusNode: focus, minLines: 1, maxLines: 5,
+          inputFormatters: [TextInputFormatter.withFunction((old, next) => next.text.length <= 8192 ? next : old)],
           onTap: () { if (expanded) setState(() => panel = _Panel.none); },
           textInputAction: TextInputAction.send, onEditingComplete: send,
           keyboardAppearance: Theme.of(context).brightness,
@@ -137,8 +140,6 @@ class ComposerState extends State<Composer> {
     }),
   ]);
 
-  void unavailableVoice() => notice(context, '当前为界面演示，暂不录音');
-
   Widget emojiGrid() {
     const faces = ['😊','😄','😂','🥰','😎','🥹','🤔','😅','😘','🤗','😭','😴','😮','😆',
       '👍','👏','🙏','🤝','👌','✌️','💪','🎉','🌹','❤️','☀️','🌙','🍀','☕','🎂','🧧'];
@@ -156,10 +157,11 @@ class ComposerState extends State<Composer> {
   Widget tools() => SingleChildScrollView(primary: false, child: Column(children: [
     GridView.count(primary: false, shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
       crossAxisCount: 4, mainAxisExtent: 98, padding: const EdgeInsets.fromLTRB(12, 20, 12, 0), children: [
-      for (final (label, icon) in const [
-        ('相册', Icons.photo_outlined), ('拍摄', Icons.camera_alt_outlined),
-        ('视频通话', Icons.videocam_outlined), ('红包', Icons.redeem_outlined),
-      ]) InkWell(onTap: label == '红包' ? widget.onPacket : () => notice(context, '${label}暂未开放'),
+      for (final (label, icon, key) in const [
+        ('相册', Icons.photo_outlined,'image'), ('拍摄', Icons.camera_alt_outlined,'camera'),
+        ('视频通话', Icons.videocam_outlined,'videoCall'), ('红包', Icons.redeem_outlined,'packet'),
+        ('视频',Icons.video_library_outlined,'video'), ('语音通话',Icons.call_outlined,'audioCall'),
+      ]) InkWell(onTap: key == 'packet' ? widget.onPacket : () => widget.onTool(key),
         child: Column(children: [
         Material(color: context.field, borderRadius: BorderRadius.circular(12),
           child: SizedBox.square(dimension: 58, child: Icon(icon,
@@ -168,7 +170,7 @@ class ComposerState extends State<Composer> {
         Text(label, maxLines: 1, style: TextStyle(color: context.hint, fontSize: 12)),
       ])),
     ]),
-    Text('红包仅供模拟 · 相册、拍摄和视频通话开发中', style: TextStyle(fontSize: 12, color: context.hint)),
+    Text('红包仅供模拟 · 单个附件最大 16 MB', style: TextStyle(fontSize: 12, color: context.hint)),
     const SizedBox(height: 12),
   ]));
 

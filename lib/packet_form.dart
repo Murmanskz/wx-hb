@@ -16,7 +16,9 @@ enum Cover {
 
 class Packet {
   Packet({required this.cents, this.greeting = '恭喜发财，大吉大利',
-      this.cover = Cover.classic, this.mine = false});
+      this.cover = Cover.classic, this.mine = false, this.peerName = '小明'});
+  String peerName;
+  bool demo = true;
   final int cents;
   final String greeting;
   final Cover cover;
@@ -24,8 +26,8 @@ class Packet {
   DateTime? received;
   bool get claimed => received != null;
   String get amount => money(cents);
-  String get sender => mine ? '我' : '小明';
-  String get recipient => mine ? '小明' : '我';
+  String get sender => mine ? '我' : peerName;
+  String get recipient => mine ? peerName : '我';
 }
 
 String money(int cents) => '${cents ~/ 100}.${(cents % 100).toString().padLeft(2, '0')}';
@@ -39,7 +41,9 @@ int? parseAmount(String raw) {
 }
 
 class PacketForm extends StatefulWidget {
-  const PacketForm({super.key, this.incoming = false});
+  const PacketForm({super.key, this.incoming = false, this.peerName = '小明',this.demo = true});
+  final String peerName;
+  final bool demo;
   final bool incoming;
   @override
   State<PacketForm> createState() => _PacketFormState();
@@ -81,7 +85,7 @@ class _PacketFormState extends State<PacketForm> {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
         children: [
-          Text(widget.incoming ? '来自小明 · 本机演示' : '发给小明 · 本机演示',
+          Text('${widget.incoming ? '来自' : '发给'}${widget.peerName} · ${widget.demo ? '本机演示' : '局域网模拟'}',
               style: TextStyle(color: context.hint, fontSize: 13)),
           const SizedBox(height: 12),
           TextField(keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -185,7 +189,7 @@ class _DemoKeypadState extends State<_DemoKeypad> {
             margin: const EdgeInsets.symmetric(horizontal: 2), decoration: BoxDecoration(
               color: Theme.of(context).scaffoldBackgroundColor,borderRadius: BorderRadius.circular(5)),
             child: i < matches.length ? const Icon(Icons.circle,size: 12) : null)]),
-      Padding(padding: const EdgeInsets.symmetric(vertical: 8),child: Text(wrong ? '演示码不正确，请重试' : '本机模拟，不会扣款',
+      Padding(padding: const EdgeInsets.symmetric(vertical: 8),child: Text(wrong ? '演示码不正确，请重试' : '仅供模拟，不会扣款',
           style: TextStyle(color: wrong ? Theme.of(context).colorScheme.error : context.hint,fontSize: 13))),
       for (final row in const [[1,2,3],[4,5,6],[7,8,9],[-2,0,-1]])
         Row(children: [for (final digit in row) Expanded(child: SizedBox(height: 52,

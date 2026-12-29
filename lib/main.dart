@@ -1,115 +1,166 @@
+import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'appearance.dart';
 import 'composer.dart';
+import 'history.dart';
+import 'media.dart';
 import 'packet.dart';
 import 'packet_form.dart';
+import 'people.dart';
+import 'session.dart';
 
-void main() => runApp(const RootRestorationScope(
-  restorationId: 'lan_chat', child: ChatApp(home: Inbox()),
-));
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const RootRestorationScope(restorationId:'lan_chat',child: Launch()));
+}
 
-class Message {
-  Message(this.text, {this.mine = false, this.quote, this.packet, this.stamp});
-  Message.envelope(Packet value, {DateTime? time}) : this('[模拟红包] ${value.greeting}',
-      mine: value.mine, packet: value, stamp: time);
-  final String text;
-  final String? quote;
-  final bool mine;
-  final Packet? packet;
-  final DateTime? stamp;
-  String get attribution => '${mine ? '我' : '小明'}：$text';
+class Launch extends StatefulWidget {
+  const Launch({super.key,this.loadHistory});
+  final Future<History> Function()? loadHistory;
+  @override
+  State<Launch> createState() => _LaunchState();
+}
+
+class _LaunchState extends State<Launch> with WidgetsBindingObserver {
+  Session? session;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(load());
+  }
+  Future<void> load() async {
+    History history;
+    try {
+      if (widget.loadHistory != null) {
+        history = await widget.loadHistory!();
+      } else {
+        final root = await getApplicationSupportDirectory();
+        history = await History.open(Directory('${root.path}/lan_chat'));
+      }
+    } catch (_) {
+      history = History.memory();
+    }
+    if (!mounted) return;
+    final model = Session(history);
+    setState(() => session = model);
+    if (history.directory != null) {
+      unawaited(model.start());
+    } else {
+      model.alert('本地存储不可用，已暂停局域网，仅可使用演示会话');
+    }
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final model = session;
+    if (model == null) return;
+    if (state == AppLifecycleState.paused) unawaited(model.save());
+    if (state == AppLifecycleState.resumed) {
+      for (final chat in model.history.chats.values) {
+        if (chat.online && chat.approved) unawaited(model.sync(chat));
+      }
+    }
+  }
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    session?.dispose();
+    super.dispose();
+  }
+  @override
+  Widget build(BuildContext context) {
+    final model = session;
+    if (model == null) return const ColoredBox(color:Color(0xff191919));
+    return ChatApp(navigatorKey:model.navigator,home:Inbox(model));
+  }
 }
 
 String clock(DateTime? time) => time == null ? '14:20' :
     '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
 
-class Conversation {
-  final messages = [
-    Message('到哪儿了？大家都在等你呢'),
-    Message('快到了，给我留个位置', mine: true),
-    Message('好嘞，先给你发个小红包'),
-    Message.envelope(Packet(cents: 888)),
-  ];
-  bool slow = false;
-  String draft = '';
-  String? quote;
-  String get preview => draft.isNotEmpty ? '[草稿] $draft' :
-      messages.last.packet?.claimed == true ? receipt(messages.last) : messages.last.text;
-  String receipt(Message msg) => msg.mine ? '小明领取了你的模拟红包' : '你领取了小明的模拟红包';
-}
+class Inbox extends StatelessWidget {
+  const Inbox(this.session,{super.key});
+  final Session session;
 
-class Avatar extends StatelessWidget {
-  const Avatar({super.key, this.mine = false, this.size = 40});
-  final bool mine;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: size, height: size, alignment: Alignment.center,
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(5),
-      gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-        colors: mine ? const [Color(0xffb6dacd), Color(0xff32695f)]
-                     : const [Color(0xfff6d2a2), Color(0xffcf714d)]),
-    ),
-    child: Icon(mine ? Icons.landscape_rounded : Icons.pets_rounded,
-        color: Colors.white, size: size * .64),
-  );
-}
-
-class Inbox extends StatefulWidget {
-  const Inbox({super.key});
-  @override
-  State<Inbox> createState() => _InboxState();
-}
-
-class _InboxState extends State<Inbox> {
-  final chat = Conversation();
-
-  Future<void> open() async {
+  Future<void> open(BuildContext context,Conversation chat) async {
+    if (!chat.demo && !chat.approved) {
+      await peerSheet(context,session,chat);
+      return;
+    }
+    session.active = chat.id;
+    chat.unread = 0;
+    session.refresh();
     await Navigator.push<void>(context, PageRouteBuilder<void>(
-      transitionDuration: context.duration(260),
-      reverseTransitionDuration: context.duration(210),
-      pageBuilder: (_, __, ___) => Chat(chat: chat),
+      transitionDuration: context.duration(260),reverseTransitionDuration:context.duration(210),
+      pageBuilder: (_, __, ___) => Chat(chat:chat,session:session),
       transitionsBuilder: (_, animation, __, child) => SlideTransition(
         position: Tween(begin: const Offset(1, 0), end: Offset.zero)
-            .chain(CurveTween(curve: motion)).animate(animation), child: child,
-      ),
+            .chain(CurveTween(curve: motion)).animate(animation), child: child),
     ));
-    if (mounted) setState(() {});
+    session.active = null;
+    session.refresh();
+    if (!chat.demo) await session.save();
+  }
+
+  Widget tile(BuildContext context,Conversation chat) {
+    final badge = chat.demo ? '演示' : chat.connected ? '在线' : chat.requested ? '请求连接' :
+        !chat.online ? '离线' : chat.approved ? '等待确认' : '附近设备';
+    return InkWell(onTap:()=>open(context,chat),
+      onLongPress:chat.demo ? null : ()=>peerSheet(context,session,chat),
+      child:Padding(padding:const EdgeInsets.symmetric(horizontal:16,vertical:12),child:Row(children:[
+        Badge(isLabelVisible:chat.unread>0,label:Text('${chat.unread}'),
+            child:Avatar(size:48,bytes:chat.avatar)),const SizedBox(width:12),
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Row(children:[
+            Flexible(child:Text(chat.name,maxLines:1,overflow:TextOverflow.ellipsis,
+                style:TextStyle(fontSize:17,color:context.ink))),
+            const SizedBox(width:7), Text(badge,style:TextStyle(fontSize:11,
+                color:chat.connected || chat.requested ? green : context.hint)),
+            const Spacer(),
+            if (chat.messages.isNotEmpty) Text(clock(chat.messages.last.stamp),
+                style:TextStyle(fontSize:12,color:context.hint)),
+          ]),
+          const SizedBox(height:4),
+          Text(chat.preview,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(color:context.hint)),
+        ])),
+      ])));
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: context.surface,
-    appBar: AppBar(title: const Text('邻聊'), actions: const [AppearanceButton()]),
-    body: SafeArea(child: ListView(children: [
-      InkWell(onTap: open, child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(children: [
-          const Avatar(size: 48), const SizedBox(width: 12),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Expanded(child: Text('小明', style: TextStyle(fontSize: 17, color: context.ink))),
-              Text(clock(chat.messages.last.stamp), style: TextStyle(fontSize: 12, color: context.hint)),
-            ]),
-            const SizedBox(height: 4),
-            Text(chat.preview, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: context.hint)),
-          ])),
-        ]),
-      )),
-      Divider(indent: 76, height: 1, thickness: .5, color: Theme.of(context).dividerColor),
-      Padding(padding: const EdgeInsets.all(24), child: Center(child: Text('本机演示 · 消息不会发送到其他设备',
-          style: TextStyle(color: context.hint, fontSize: 12)))),
-    ])),
-  );
+  Widget build(BuildContext context) => ListenableBuilder(listenable:session,builder: (_, __) {
+    final chats = session.history.chats.values.toList()..sort((a,b) {
+      int rank(Conversation c) => c.requested ? 3 : c.approved ? 2 : 1;
+      int time(Conversation c) => c.messages.isEmpty ? 0 : c.messages.last.stamp?.millisecondsSinceEpoch ?? 0;
+      final order = rank(b).compareTo(rank(a));
+      return order != 0 ? order : time(b).compareTo(time(a));
+    });
+    return Scaffold(backgroundColor:context.surface,
+      appBar:AppBar(title:const Text('邻聊'),leading:IconButton(tooltip:'我与局域网',
+        icon:Avatar(mine:true,size:31,bytes:session.history.avatar),onPressed:()=>Navigator.push(context,
+          MaterialPageRoute<void>(builder:(_)=>Profile(session)))),actions:const [AppearanceButton()]),
+      body: SafeArea(child:ListView(children:[
+        if (session.warning != null) ListTile(title:Text(session.warning!,style:const TextStyle(fontSize:13)),
+          trailing:IconButton(icon:const Icon(Icons.close),onPressed:(){session.warning = null;session.refresh();})),
+        if (!session.ready && session.history.directory != null && session.lan == null)
+          TextButton(onPressed:session.start,child:const Text('重试局域网连接')),
+        for (final c in [...chats,session.demo]) ...[
+          tile(context,c),Divider(height:1,indent:76,thickness:.5,color:Theme.of(context).dividerColor),
+        ],
+        Padding(padding:const EdgeInsets.all(22), child:Text(chats.isEmpty ?
+            '同一 Wi-Fi 下打开邻聊，附近设备会出现在这里。点左上角可修改资料或手动查找。' :
+            '长按设备核对指纹、重新连接或移除记录',textAlign:TextAlign.center,
+            style:TextStyle(fontSize:13,color:context.hint))),
+      ])));
+  });
 }
 
 class Chat extends StatefulWidget {
-  const Chat({super.key, required this.chat});
+  const Chat({super.key, required this.chat,required this.session});
+  final Session session;
   final Conversation chat;
   @override
   State<Chat> createState() => _ChatState();
@@ -120,32 +171,67 @@ class _ChatState extends State<Chat> {
   final composer = GlobalKey<ComposerState>();
 
   @override
+  void initState() {
+    super.initState();
+    widget.session.addListener(changed);
+  }
+
+  void changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    widget.session.removeListener(changed);
     scroll.dispose();
     super.dispose();
   }
 
   void send(String text) {
     final chat = widget.chat;
-    setState(() {
-      chat.messages.add(Message(text, mine: true, quote: chat.quote, stamp: DateTime.now()));
-      chat.quote = null;
-      chat.draft = '';
-    });
+    final quote = chat.quote;
+    chat.quote = null;
+    chat.draft = '';
+    widget.session.post(chat,Message(text, mine:true,quote:quote,stamp:DateTime.now()));
     if (scroll.hasClients) scroll.jumpTo(0);
+  }
+
+  Future<void> sendFile(String path,String kind,int seconds) async {
+    try {
+      final msg = await widget.session.history.importMedia(path,kind,seconds);
+      if (!mounted) return;
+      widget.session.post(widget.chat,msg);
+      if (scroll.hasClients) scroll.jumpTo(0);
+    } catch (_) {
+      if (mounted) notice(context,'无法保存附件，请检查格式、大小和本机空间');
+    }
+  }
+
+  Future<void> tool(String kind) async {
+    composer.currentState?.dismiss();
+    if (kind == 'audioCall' || kind == 'videoCall') {
+      if (!widget.chat.connected) {
+        notice(context,widget.chat.demo ? '请在已连接的真实设备会话中发起通话' : '对方尚未连接');
+        return;
+      }
+      await widget.session.calls.dial(widget.chat.id,video:kind == 'videoCall');
+      return;
+    }
+    final path = await pickMedia(context,kind);
+    if (mounted && path != null) await sendFile(path,kind == 'camera' ? 'image' : kind,0);
   }
 
   Future<void> composePacket({bool incoming = false}) async {
     composer.currentState?.dismiss();
     final packet = await Navigator.push<Packet>(context, PageRouteBuilder<Packet>(
       transitionDuration: context.duration(260), reverseTransitionDuration: context.duration(200),
-      pageBuilder: (_, __, ___) => PacketForm(incoming: incoming),
+      pageBuilder: (_, __, ___) => PacketForm(incoming: incoming,peerName:widget.chat.name,demo:widget.chat.demo),
       transitionsBuilder: (_, animation, __, child) => SlideTransition(
         position: Tween(begin: const Offset(0, 1), end: Offset.zero)
             .chain(CurveTween(curve: motion)).animate(animation), child: child),
     ));
     if (!mounted || packet == null) return;
-    setState(() => widget.chat.messages.add(Message.envelope(packet, time: DateTime.now())));
+    widget.session.post(widget.chat,Message.envelope(packet, time: DateTime.now()));
     if (scroll.hasClients) scroll.jumpTo(0);
   }
 
@@ -195,7 +281,8 @@ class _ChatState extends State<Chat> {
       await Clipboard.setData(ClipboardData(text: message.text));
       if (mounted) notice(context, '已复制');
     } else if (action == '引用') {
-      setState(() => widget.chat.quote = message.attribution);
+      setState(() => widget.chat.quote = '${message.mine ? '我' : widget.chat.name}：${message.text}');
+      widget.session.draftChanged();
       composer.currentState?.keyboard();
     }
   }
@@ -204,6 +291,10 @@ class _ChatState extends State<Chat> {
     final chat = widget.chat;
     final msg = chat.messages[index];
     final packet = msg.packet;
+    if (packet != null) {
+      packet.peerName = chat.name;
+      packet.demo = chat.demo;
+    }
     final prior = index == 0 ? null : chat.messages[index - 1].stamp;
     final stamp = msg.stamp;
     final showTime = index == 0 || (stamp != null &&
@@ -213,17 +304,22 @@ class _ChatState extends State<Chat> {
         child: Text(clock(stamp), style: TextStyle(color: context.hint, fontSize: 12))),
       Row(textDirection: msg.mine ? TextDirection.rtl : TextDirection.ltr,
         crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Avatar(mine: msg.mine), const SizedBox(width: 10),
+          Avatar(mine: msg.mine,bytes: msg.mine ? widget.session.history.avatar : chat.avatar), const SizedBox(width: 10),
           Flexible(child: packet != null ? PacketCard(packet: packet,
-            onTools: () => packetTools(packet), onTap: () {
+            onTools: chat.demo ? () => packetTools(packet) : null, onTap: () {
               composer.currentState?.dismiss();
               showEnvelope(context, packet, slow: chat.slow, onClaim: () {
-                if (mounted) setState(() => packet.received ??= DateTime.now());
+                if (mounted) widget.session.claim(chat,msg);
               });
-            }) : GestureDetector(
+            }) : msg.path != null ? MediaBubble(key:ValueKey(msg.id),path:msg.path!,kind:msg.kind,
+                seconds:msg.seconds,mine:msg.mine) : GestureDetector(
             onLongPressStart: (details) => menu(msg, details.globalPosition),
             child: Bubble(msg),
           )),
+          if (msg.pending) SizedBox.square(dimension:32,child:msg.sending
+            ? const Padding(padding:EdgeInsets.all(9),child:CircularProgressIndicator(strokeWidth:1.5))
+            : IconButton(padding:EdgeInsets.zero,tooltip:'未送达，点此重试',color:Colors.red,
+                onPressed:()=>widget.session.retry(chat),icon:const Icon(Icons.error_outline,size:19))),
         ]),
       const SizedBox(height: 16),
       if (packet?.claimed == true) Padding(padding: const EdgeInsets.only(bottom: 16),
@@ -235,11 +331,13 @@ class _ChatState extends State<Chat> {
   Widget build(BuildContext context) {
     final chat = widget.chat;
     return Scaffold(
-      appBar: AppBar(leading: const BackButton(), title: const Text('小明'),
+      appBar: AppBar(leading: const BackButton(), title: Text(chat.name,maxLines:1,overflow:TextOverflow.ellipsis),
         actions: const [AppearanceButton(inChat: true)],
         bottom: PreferredSize(preferredSize: const Size.fromHeight(.5),
           child: Divider(height: .5, thickness: .5, color: Theme.of(context).dividerColor))),
       body: SafeArea(bottom: false, child: LayoutBuilder(builder: (context, bounds) => Column(children: [
+        if (!chat.demo && !chat.connected && bounds.maxHeight > 160)
+          TextButton(onPressed:()=>widget.session.sync(chat),child:Text(chat.online ? '等待对方确认 · 重新连接' : '设备离线 · 消息将在重连后发送')),
         Expanded(child: GestureDetector(behavior: HitTestBehavior.opaque,
           onTap: () => composer.currentState?.dismiss(),
           child: Align(alignment: Alignment.topCenter, child: ListView.builder(
@@ -250,13 +348,15 @@ class _ChatState extends State<Chat> {
             itemBuilder: (_, index) => row(chat.messages.length - 1 - index),
           )),
         )),
-        ConstrainedBox(constraints: BoxConstraints(maxHeight: bounds.maxHeight),
+        ConstrainedBox(constraints: BoxConstraints(maxHeight: bounds.maxHeight -
+            (!chat.demo && !chat.connected && bounds.maxHeight > 160 ? 56 : 0)),
           child: Composer(key: composer,
           draft: chat.draft, quote: chat.quote,
           keyboardHeight: MediaQuery.viewInsetsOf(context).bottom,
           onPacket: () => composePacket(),
-          onDraft: (text) => chat.draft = text,
-          cancelQuote: () => setState(() => chat.quote = null), onSend: send)),
+          onTool:tool,onVoice:(path,seconds)=>sendFile(path,'voice',seconds),
+          onDraft: (text) { chat.draft = text; if (!chat.demo) widget.session.draftChanged(); },
+          cancelQuote: () { setState(() => chat.quote = null); widget.session.draftChanged(); }, onSend: send)),
       ]))),
     );
   }

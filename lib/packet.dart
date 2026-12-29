@@ -9,7 +9,7 @@ class PacketCard extends StatelessWidget {
   const PacketCard({super.key, required this.packet, required this.onTap, required this.onTools});
   final Packet packet;
   final VoidCallback onTap;
-  final VoidCallback onTools;
+  final VoidCallback? onTools;
 
   @override
   Widget build(BuildContext context) {
@@ -213,7 +213,7 @@ class _Details extends StatelessWidget {
                 '已领取 · ${TimeOfDay.fromDateTime(time).format(context)}'),
             trailing: Text(cover.label,style: TextStyle(color: context.hint))),
           const SizedBox(height: 18),
-          Text('长按聊天中的红包卡片可打开调试工具', style: TextStyle(fontSize: 12,color: context.hint)),
+          if (packet.demo) Text('长按聊天中的红包卡片可打开调试工具', style: TextStyle(fontSize: 12,color: context.hint)),
         ]),
       ))));
   }

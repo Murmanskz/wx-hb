@@ -59,7 +59,14 @@ jobs:
           flutter create --empty --no-pub --org com.lanternchat --project-name lan_chat --platforms=${{ matrix.platform }} "$RUNNER_TEMP/host"
           cp -R "$RUNNER_TEMP/host/${{ matrix.platform }}" .
           python3 tool/configure_host.py "${{ matrix.platform }}"
-          flutter pub get
+          if [ '${{ matrix.platform }}' = ohos ]; then
+            # 此版本上游缺失示例应用的 ICU 数据，permission_handler_ohos 本身不使用它。
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=lfs.fetchexclude \
+              GIT_CONFIG_VALUE_0='permission_handler/example/ohos/dta/icudtl.dat' \
+              flutter pub get
+          else
+            flutter pub get
+          fi
       - name: 核对原生插件注册清单
         run: python3 tool/check_plugins.py "${{ matrix.platform }}"
       - run: flutter analyze lib test

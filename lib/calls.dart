@@ -30,6 +30,10 @@ class Calls {
   }
 
   _Session _show(String peer, String id, bool video, bool incoming) {
+    // 根 ScaffoldMessenger 会把上一页的提示带到新路由，遮挡底部接听/挂断按钮。
+    final messenger = ScaffoldMessenger.maybeOf(navigator.currentContext!);
+    messenger?.clearSnackBars();
+    messenger?.removeCurrentSnackBar();
     final session = _Session(this, peer, id, video, incoming);
     _active = session;
     session.route = MaterialPageRoute<void>(
@@ -190,7 +194,7 @@ class _Session extends ChangeNotifier {
     }
     scheduleMicrotask(() {
       if (route.isActive) route.navigator?.removeRoute(route);
-      if (reason != null) owner._notice(reason);
+      if (reason != null && !owner.busy) owner._notice(reason);
     });
     unawaited(route.completed.then((_) async {
       for (final view in [preview, remote]) {
@@ -472,7 +476,7 @@ class _CallPageState extends State<_CallPage> with WidgetsBindingObserver {
     return PopScope<void>(
       canPop: false,
       onPopInvokedWithResult: (popped, _) { if (!popped) call.finish(); },
-      child: Scaffold(backgroundColor: const Color(0xff162523), body: ListenableBuilder(
+      child: ScaffoldMessenger(child: Scaffold(backgroundColor: const Color(0xff162523), body: ListenableBuilder(
         listenable: call,
         builder: (context, _) {
           if (call.ended) return const SizedBox.shrink();
@@ -511,7 +515,7 @@ class _CallPageState extends State<_CallPage> with WidgetsBindingObserver {
                       objectFit: rtc.RTCVideoViewObjectFit.RTCVideoViewObjectFitCover))),
           ]);
         },
-      )),
+      ))),
     );
   }
 }

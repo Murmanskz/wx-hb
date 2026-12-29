@@ -73,12 +73,19 @@ void main() {
     await t.pump(const Duration(seconds: 46));
     await t.pumpAndSettle();
     expect(find.text('会话'), findsOneWidget);
+    expect(find.text('无人接听'), findsOneWidget);
+    expect(calls.busy, isFalse);
     expect(sent.last['op'], 'end');
     await calls.dial('甲', video: false);
     await t.pumpAndSettle();
     expect(find.text('联系人甲'), findsOneWidget);
+    expect(find.text('无人接听'), findsNothing);
+    expect(find.text('挂断').hitTestable(), findsOneWidget);
     await t.tap(find.text('挂断'));
     await t.pumpAndSettle();
+    expect(calls.busy, isFalse);
+    expect(sent.map((event) => event['op']), ['invite', 'end', 'invite', 'end']);
+    expect(sent.last['id'], sent[2]['id']);
     expect(find.text('会话'), findsOneWidget);
   });
 }

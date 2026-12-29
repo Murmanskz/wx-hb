@@ -1,36 +1,39 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'appearance.dart';
+import 'composer.dart';
 import 'packet.dart';
 
-const paper = Color(0xffededed);
-const green = Color(0xff07c160);
-const bubbleGreen = Color(0xff95ec69);
-const muted = Color(0xff888888);
-const slideTime = Duration(milliseconds: 260);
-
-void main() => runApp(MaterialApp(
-  title: '邻聊',
-  debugShowCheckedModeBanner: false,
-  theme: ThemeData(
-    scaffoldBackgroundColor: paper,
-    colorScheme: ColorScheme.fromSeed(seedColor: green),
-    appBarTheme: const AppBarTheme(
-      backgroundColor: paper, foregroundColor: Color(0xff191919),
-      centerTitle: true, toolbarHeight: 48, scrolledUnderElevation: 0,
-      titleTextStyle: TextStyle(color: Color(0xff191919), fontSize: 17,
-          fontWeight: FontWeight.w600),
-    ),
-  ),
-  home: const Inbox(),
+void main() => runApp(const RootRestorationScope(
+  restorationId: 'lan_chat', child: ChatApp(home: Inbox()),
 ));
 
+class Message {
+  Message(this.text, {this.mine = false, this.quote, this.packet = false, this.stamp});
+  final String text;
+  final String? quote;
+  final bool mine;
+  final bool packet;
+  final DateTime? stamp;
+  String get attribution => '${mine ? '我' : '小明'}：$text';
+}
+
+String clock(DateTime? time) => time == null ? '14:20' :
+    '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+
 class Conversation {
-  final messages = <String>[];
+  final messages = [
+    Message('到哪儿了？大家都在等你呢'),
+    Message('快到了，给我留个位置', mine: true),
+    Message('好嘞，先给你发个小红包'),
+    Message('[模拟红包] 恭喜发财，大吉大利', packet: true),
+  ];
   bool claimed = false;
-  String time = '14:20';
-  String get preview => messages.isNotEmpty ? messages.last :
-      claimed ? '你领取了小明的模拟红包' : '[模拟红包] 恭喜发财，大吉大利';
+  String draft = '';
+  String? quote;
+  String get preview => draft.isNotEmpty ? '[草稿] $draft' :
+      messages.last.packet && claimed ? '你领取了小明的模拟红包' : messages.last.text;
 }
 
 class Avatar extends StatelessWidget {
@@ -62,15 +65,13 @@ class _InboxState extends State<Inbox> {
   final chat = Conversation();
 
   Future<void> open() async {
-    final reduce = MediaQuery.disableAnimationsOf(context);
     await Navigator.push<void>(context, PageRouteBuilder<void>(
-      transitionDuration: reduce ? Duration.zero : slideTime,
-      reverseTransitionDuration: reduce ? Duration.zero : const Duration(milliseconds: 210),
+      transitionDuration: context.duration(260),
+      reverseTransitionDuration: context.duration(210),
       pageBuilder: (_, __, ___) => Chat(chat: chat),
       transitionsBuilder: (_, animation, __, child) => SlideTransition(
         position: Tween(begin: const Offset(1, 0), end: Offset.zero)
-            .chain(CurveTween(curve: const Cubic(.22, .72, .16, 1))).animate(animation),
-        child: child,
+            .chain(CurveTween(curve: motion)).animate(animation), child: child,
       ),
     ));
     if (mounted) setState(() {});
@@ -78,28 +79,28 @@ class _InboxState extends State<Inbox> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Colors.white,
-    appBar: AppBar(title: const Text('邻聊')),
-    body: Column(children: [
+    backgroundColor: context.surface,
+    appBar: AppBar(title: const Text('邻聊'), actions: const [AppearanceButton()]),
+    body: SafeArea(child: ListView(children: [
       InkWell(onTap: open, child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(children: [
           const Avatar(size: 48), const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              const Expanded(child: Text('小明', style: TextStyle(fontSize: 17))),
-              Text(chat.time, style: const TextStyle(fontSize: 12, color: muted)),
+              Expanded(child: Text('小明', style: TextStyle(fontSize: 17, color: context.ink))),
+              Text(clock(chat.messages.last.stamp), style: TextStyle(fontSize: 12, color: context.hint)),
             ]),
             const SizedBox(height: 4),
             Text(chat.preview, maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: muted)),
+                style: TextStyle(color: context.hint)),
           ])),
         ]),
       )),
-      const Divider(indent: 76, height: 1, thickness: .5, color: paper),
-      const Padding(padding: EdgeInsets.all(24), child: Text('本机演示 · 消息不会发送到其他设备',
-          style: TextStyle(color: muted, fontSize: 12))),
-    ]),
+      Divider(indent: 76, height: 1, thickness: .5, color: Theme.of(context).dividerColor),
+      Padding(padding: const EdgeInsets.all(24), child: Center(child: Text('本机演示 · 消息不会发送到其他设备',
+          style: TextStyle(color: context.hint, fontSize: 12)))),
+    ])),
   );
 }
 
@@ -111,26 +112,72 @@ class Chat extends StatefulWidget {
 }
 
 class _ChatState extends State<Chat> {
-  final input = TextEditingController();
   final scroll = ScrollController();
+  final composer = GlobalKey<ComposerState>();
 
   @override
   void dispose() {
     scroll.dispose();
-    input.dispose();
     super.dispose();
   }
 
-  void send() {
-    final text = input.text.trim();
-    if (text.isEmpty) return;
-    final now = TimeOfDay.now();
+  void send(String text) {
+    final chat = widget.chat;
     setState(() {
-      widget.chat.messages.add(text);
-      widget.chat.time = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-      input.clear();
+      chat.messages.add(Message(text, mine: true, quote: chat.quote, stamp: DateTime.now()));
+      chat.quote = null;
+      chat.draft = '';
     });
     if (scroll.hasClients) scroll.jumpTo(0);
+  }
+
+  Future<void> menu(Message message, Offset point) async {
+    final overlay = Navigator.of(context).overlay!.context.findRenderObject() as RenderBox;
+    final local = overlay.globalToLocal(point);
+    final action = await showMenu<String>(
+      context: context, color: const Color(0xff404040), surfaceTintColor: Colors.transparent,
+      position: RelativeRect.fromRect(Rect.fromLTWH(local.dx, local.dy, 1, 1), Offset.zero & overlay.size),
+      items: [for (final (label, icon) in const [('复制', Icons.copy_outlined), ('引用', Icons.format_quote)])
+        PopupMenuItem(value: label, child: Row(children: [
+          Icon(icon, color: Colors.white, size: 19), const SizedBox(width: 12),
+          Text(label, style: const TextStyle(color: Colors.white)),
+        ])),
+      ],
+    );
+    if (!mounted) return;
+    if (action == '复制') {
+      await Clipboard.setData(ClipboardData(text: message.text));
+      if (mounted) notice(context, '已复制');
+    } else if (action == '引用') {
+      setState(() => widget.chat.quote = message.attribution);
+      composer.currentState?.keyboard();
+    }
+  }
+
+  Widget row(int index) {
+    final chat = widget.chat;
+    final msg = chat.messages[index];
+    final prior = index == 0 ? null : chat.messages[index - 1].stamp;
+    final stamp = msg.stamp;
+    final showTime = index == 0 || (stamp != null &&
+        (prior == null || stamp.difference(prior) >= const Duration(minutes: 5)));
+    return Column(children: [
+      if (showTime) Padding(padding: const EdgeInsets.only(bottom: 16),
+        child: Text(clock(stamp), style: TextStyle(color: context.hint, fontSize: 12))),
+      Row(textDirection: msg.mine ? TextDirection.rtl : TextDirection.ltr,
+        crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Avatar(mine: msg.mine), const SizedBox(width: 10),
+          Flexible(child: msg.packet ? PacketCard(claimed: chat.claimed, onClaim: () {
+            if (mounted) setState(() => chat.claimed = true);
+          }) : GestureDetector(
+            onLongPressStart: (details) => menu(msg, details.globalPosition),
+            child: Bubble(msg),
+          )),
+        ]),
+      const SizedBox(height: 16),
+      if (msg.packet && chat.claimed) Padding(padding: const EdgeInsets.only(bottom: 16),
+        child: Text('你领取了小明的模拟红包', style: TextStyle(color: context.hint, fontSize: 12))),
+    ]);
   }
 
   @override
@@ -138,86 +185,56 @@ class _ChatState extends State<Chat> {
     final chat = widget.chat;
     return Scaffold(
       appBar: AppBar(leading: const BackButton(), title: const Text('小明'),
-          bottom: const PreferredSize(preferredSize: Size.fromHeight(.5),
-              child: Divider(height: .5, thickness: .5, color: Colors.black12))),
-      body: Column(children: [
-        Expanded(child: Align(alignment: Alignment.topCenter, child: ListView.builder(
-          controller: scroll, reverse: true, shrinkWrap: true,
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: const EdgeInsets.fromLTRB(12, 16, 12, 8),
-          itemCount: chat.messages.length + 1,
-          itemBuilder: (context, index) {
-            final i = chat.messages.length - 1 - index;
-            if (i >= 0) return Bubble(chat.messages[i], mine: true);
-            return Column(children: [
-              const Text('14:20', style: TextStyle(color: muted, fontSize: 12)),
-              const SizedBox(height: 16),
-              const Bubble('到哪儿了？大家都在等你呢'),
-              const Bubble('快到了，给我留个位置', mine: true),
-              const Bubble('好嘞，先给你发个小红包'),
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Avatar(), const SizedBox(width: 10),
-                Flexible(child: PacketCard(claimed: chat.claimed, onClaim: () {
-                  if (mounted) setState(() => chat.claimed = true);
-                })),
-              ]),
-              const SizedBox(height: 16),
-              if (chat.claimed) const Padding(padding: EdgeInsets.only(bottom: 16),
-                  child: Text('你领取了小明的模拟红包', style: TextStyle(color: muted, fontSize: 12))),
-            ]);
-          },
-        ))),
-        ColoredBox(color: const Color(0xfff7f7f7), child: SafeArea(top: false,
-          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            child: Row(children: [
-              Expanded(child: TextField(controller: input, minLines: 1, maxLines: 5,
-                textInputAction: TextInputAction.send, onSubmitted: (_) => send(),
-                cursorColor: green, style: const TextStyle(fontSize: 17),
-                decoration: const InputDecoration(filled: true, fillColor: Colors.white,
-                  isDense: true, contentPadding: EdgeInsets.all(9),
-                  border: OutlineInputBorder(borderSide: BorderSide.none,
-                      borderRadius: BorderRadius.all(Radius.circular(5)))),
-              )),
-              const SizedBox(width: 8),
-              ValueListenableBuilder(valueListenable: input, builder: (_, value, __) =>
-                FilledButton(onPressed: value.text.trim().isEmpty ? null : send,
-                  style: FilledButton.styleFrom(backgroundColor: green,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5))),
-                  child: const Text('发送'))),
-            ]),
-          ),
+        actions: const [AppearanceButton(inChat: true)],
+        bottom: PreferredSize(preferredSize: const Size.fromHeight(.5),
+          child: Divider(height: .5, thickness: .5, color: Theme.of(context).dividerColor))),
+      body: SafeArea(bottom: false, child: LayoutBuilder(builder: (context, bounds) => Column(children: [
+        Expanded(child: GestureDetector(behavior: HitTestBehavior.opaque,
+          onTap: () => composer.currentState?.dismiss(),
+          child: Align(alignment: Alignment.topCenter, child: ListView.builder(
+            controller: scroll, reverse: true, shrinkWrap: true,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.fromLTRB(12, 16, 12, 4),
+            itemCount: chat.messages.length,
+            itemBuilder: (_, index) => row(chat.messages.length - 1 - index),
+          )),
         )),
-      ]),
+        ConstrainedBox(constraints: BoxConstraints(maxHeight: bounds.maxHeight),
+          child: Composer(key: composer,
+          draft: chat.draft, quote: chat.quote,
+          keyboardHeight: MediaQuery.viewInsetsOf(context).bottom,
+          onDraft: (text) => chat.draft = text,
+          cancelQuote: () => setState(() => chat.quote = null), onSend: send)),
+      ]))),
     );
   }
 }
 
 class Bubble extends StatelessWidget {
-  const Bubble(this.text, {super.key, this.mine = false});
-  final String text;
-  final bool mine;
+  const Bubble(this.message, {super.key});
+  final Message message;
 
   @override
   Widget build(BuildContext context) {
-    final color = mine ? bubbleGreen : Colors.white;
-    return Padding(padding: const EdgeInsets.only(bottom: 16), child: Row(
-      textDirection: mine ? TextDirection.rtl : TextDirection.ltr,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Avatar(mine: mine), const SizedBox(width: 10),
-        Flexible(child: GestureDetector(
-          onLongPress: () => Clipboard.setData(ClipboardData(text: text)),
-          child: Stack(clipBehavior: Clip.none, children: [
+    final mine = message.mine;
+    final color = mine ? context.outgoing : context.field;
+    return ConstrainedBox(constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .65),
+      child: Column(crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min, children: [
+          Stack(clipBehavior: Clip.none, children: [
             Positioned(top: 16, left: mine ? null : -4, right: mine ? -4 : null,
               child: Transform.rotate(angle: .7854, child: Container(width: 9, height: 9, color: color))),
-            Container(constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .65),
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+            Container(padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
               decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(5)),
-              child: Text(text, style: const TextStyle(fontSize: 17, height: 1.34, color: Colors.black))),
+              child: Text(message.text, style: TextStyle(fontSize: 17, height: 1.34,
+                  color: mine ? const Color(0xff101810) : context.ink))),
           ]),
-        )),
-      ],
-    ));
+          if (message.quote != null) Container(
+            margin: const EdgeInsets.only(top: 5), padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(color: Theme.of(context).dividerColor, borderRadius: BorderRadius.circular(4)),
+            child: Text(message.quote!, maxLines: 2, overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: context.ink, fontSize: 13))),
+        ]),
+    );
   }
 }

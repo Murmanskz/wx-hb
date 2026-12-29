@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'appearance.dart';
 
 const _gold = Color(0xffffdfa3);
 const _red = Color(0xffd95843);
@@ -30,10 +31,13 @@ class PacketCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: claimed ? const Color(0xfff7ca92) : const Color(0xfffa9d3b),
+    color: context.night
+        ? (claimed ? const Color(0xff69492e) : const Color(0xffa85218))
+        : (claimed ? const Color(0xfff7ca92) : const Color(0xfffa9d3b)),
     borderRadius: BorderRadius.circular(6), clipBehavior: Clip.antiAlias,
     child: InkWell(onTap: () => showPacket(context), child: SizedBox(width: 232,
-      child: DefaultTextStyle(style: const TextStyle(color: Colors.white, fontSize: 16),
+      child: DefaultTextStyle(style: TextStyle(color: context.night ? const Color(0xffffebd8)
+          : claimed ? const Color(0xff704619) : Colors.white, fontSize: 16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Padding(padding: const EdgeInsets.all(12), child: Row(children: [
             Container(width: 32, height: 42, alignment: Alignment.center,
@@ -95,25 +99,25 @@ class _EnvelopeState extends State<_Envelope> with SingleTickerProviderStateMixi
               final split = const Interval(.60, 1, curve: Curves.easeOutCubic).transform(t);
               final turn = const Interval(0, .60, curve: Curves.easeInOut).transform(t);
               return Stack(fit: StackFit.expand, children: [
-                if (split > 0) const ColoredBox(color: Color(0xfffffaf0), child: Column(
+                if (split > 0) ColoredBox(color: context.night ? const Color(0xff241f1c) : const Color(0xfffffaf0), child: Column(
                   mainAxisAlignment: MainAxisAlignment.center, children: [
-                    Text('小明的模拟红包', style: TextStyle(fontSize: 18)),
-                    SizedBox(height: 12), Text(_greeting), SizedBox(height: 28),
-                    Text('8.88', style: TextStyle(color: Color(0xffb28542), fontSize: 56,
+                    Text('小明的模拟红包', style: TextStyle(fontSize: 18, color: context.ink)),
+                    const SizedBox(height: 12), Text(_greeting, style: TextStyle(color: context.ink)), const SizedBox(height: 28),
+                    Text('8.88', style: TextStyle(color: context.night ? _gold : const Color(0xff926620), fontSize: 56,
                         fontWeight: FontWeight.w500)),
-                    Text('元 · 仅供模拟，无实际金额'),
+                    Text('元 · 仅供模拟，无实际金额', style: TextStyle(color: context.ink)),
                   ],
                 )),
                 if (split < 1) ...[
                   Positioned(top: 212 + 210 * split, left: 0, right: 0, height: 210,
-                    child: const ColoredBox(color: Color(0xffc94735), child: Center(
+                    child: ColoredBox(color: context.night ? const Color(0xff812d26) : const Color(0xffc94735), child: const Center(
                       child: Padding(padding: EdgeInsets.only(top: 118),
                         child: Text('模拟红包 · 无实际金额', style: TextStyle(color: _gold, fontSize: 13))),
                     ))),
                   Positioned(top: -284 * split, left: 0, right: 0, height: 284,
-                    child: Container(decoration: const BoxDecoration(color: _red,
-                      borderRadius: BorderRadius.vertical(bottom: Radius.elliptical(146, 72)),
-                      boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 6, offset: Offset(0, 3))]),
+                    child: Container(decoration: BoxDecoration(color: context.night ? const Color(0xffa63f32) : _red,
+                      borderRadius: const BorderRadius.vertical(bottom: Radius.elliptical(146, 72)),
+                      boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 6, offset: Offset(0, 3))]),
                       child: const Column(children: [
                         SizedBox(height: 68),
                         Text('小明发来的模拟红包', style: TextStyle(color: _gold, fontSize: 17)),

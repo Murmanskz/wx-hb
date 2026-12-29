@@ -108,6 +108,40 @@ void main() {
     expect(find.text('马上到'), findsOneWidget);
   });
 
+  testWidgets('小屏键盘避让，退出会话再进入能继续编辑草稿', (tester) async {
+    await enterChat(tester);
+    tester.view.physicalSize = const Size(960, 1680);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 720);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.enterText(find.byType(TextField), '明天下午');
+    await tester.pumpAndSettle();
+    expect(tester.getBottomRight(find.byType(TextField)).dy, lessThanOrEqualTo(320));
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('[草稿] 明天下午'), findsOneWidget);
+    await tester.tap(find.text('小明'));
+    await tester.pumpAndSettle();
+    expect(find.text('明天下午'), findsOneWidget);
+  });
+
+  testWidgets('引用发送后保留来源，下一条不携带旧引用', (tester) async {
+    await enterChat(tester);
+    await tester.longPress(find.text('快到了，给我留个位置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('引用'));
+    await tester.pumpAndSettle();
+    for (final reply in ['就在门口', '看到你了']) {
+      await tester.enterText(find.byType(TextField), reply);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('发送'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('取消引用'), findsNothing);
+      expect(find.text('我：快到了，给我留个位置'), findsOneWidget);
+    }
+  });
+
   testWidgets('发送后显示右侧气泡并更新会话摘要', (tester) async {
     await enterChat(tester);
     await tester.enterText(find.byType(TextField), '到楼下了');

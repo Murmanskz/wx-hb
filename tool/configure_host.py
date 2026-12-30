@@ -79,6 +79,30 @@ def adapt_recorder(path):
     path.write_text(source)
 
 
+def adapt_call_capture(engine):
+    # 已锁定的适配器会吞掉单条音轨创建异常。权限检查保持在两条采集路径之前。
+    source = engine.read_text()
+    marker = 'const stream: MediaStream = await this.createUserMediaStream(constraints);'
+    if source.count(marker) != 1:
+        raise ValueError('鸿蒙 WebRTC 采集入口变化，请核对原生接口')
+    replacement = '''let stream: MediaStream;
+            try {
+                stream = this.createUserMediaStream(constraints);
+                const missingAudio = constraints?.audio !== undefined && constraints.audio !== false &&
+                    stream.getAudioTracks().length === 0;
+                const missingVideo = constraints?.video !== undefined && constraints.video !== false &&
+                    stream.getVideoTracks().length === 0;
+                if (missingAudio || missingVideo) {
+                    stream.getTracks().forEach((track: MediaStreamTrack) => track.stop());
+                    throw new Error('Missing requested track');
+                }
+            } catch (captureError) {
+                Log.w(TAG, 'Factory capture incomplete; retry via MediaDevices');
+                stream = await this.ensureMediaDevices().getUserMedia(constraints);
+            }'''
+    engine.write_text(source.replace(marker, replacement))
+
+
 def ohos_dependencies():
     # 直接依赖各端实现，不能只写 overrides，否则 Flutter 不会自动注册非默认平台插件。
     repo = 'https://gitcode.com/CPF-Flutter/flutter_packages.git'
@@ -103,6 +127,12 @@ def ohos_dependencies():
     subprocess.run(['git', 'checkout', '--detach', ref], cwd=recorder, check=True)
     adapt_recorder(recorder / 'ohos/src/main/ets/RecordPlugin.ets')
     plugins['record_ohos'] = {'path': str(recorder)}
+    rtc = Path('vendor/flutter_webrtc')
+    subprocess.run(['git', 'clone', '--no-checkout',
+                    'https://github.com/myxk1792/flutter-webrtc.git', str(rtc)], check=True)
+    subprocess.run(['git', 'checkout', '--detach', 'b6fe31f6928d831d4ab81b2f56c6e67eb8140301',
+                    ], cwd=rtc, check=True)
+    adapt_call_capture(rtc / 'ohos/src/main/ets/components/flutter_webrtc/engine/NativeWebRTCEngine.ets')
     pubspec = Path('pubspec.yaml')
     source = pubspec.read_text()
     marker = '\ndependencies:\n'
@@ -113,10 +143,7 @@ def ohos_dependencies():
     # video_player_ohos 通过相对路径引用同仓的代码生成器，使用等版 pub 包避免路径冲突。
     overrides = {
         'pigeon': '26.0.5',
-        'flutter_webrtc': {'git': {
-            'url': 'https://github.com/myxk1792/flutter-webrtc.git',
-            'ref': 'b6fe31f6928d831d4ab81b2f56c6e67eb8140301',
-        }},
+        'flutter_webrtc': {'path': str(rtc)},
     }
     with Path('pubspec_overrides.yaml').open('x') as stream:
         json.dump({'dependency_overrides': overrides}, stream, indent=2)

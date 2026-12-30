@@ -11,6 +11,26 @@ import 'call_candidates.dart';
 
 typedef _Send = Future<void> Function(String peer, Map<String, dynamic> data);
 
+// 只交换已知阶段码，不透传平台异常、SDP 或设备信息。
+const _stages = {
+  'permissions':'核对设备权限', 'init':'初始化通话引擎', 'display':'初始化视频画面',
+  'audio':'启动通话麦克风', 'video':'启动相机与麦克风', 'preview':'显示本机预览',
+  'peer':'创建点对点连接', 'tracks':'添加本机媒体轨道', 'accept':'等待主叫协商',
+  'offer':'生成通话邀请描述', 'answer':'生成通话应答', 'local':'设置本机媒体描述',
+  'remote':'设置对端媒体描述', 'reply':'等待对方应答', 'ice':'连接局域网媒体',
+};
+
+String _errorCode(Object error) {
+  if (error is PlatformException) return error.code;
+  // flutter_webrtc 在部分平台把 PlatformException 转抛为字符串。
+  if (error is String) {
+    final method = RegExp(r'^(?:Unable to (?:RTCPeerConnection::)?)([a-zA-Z]+)').firstMatch(error);
+    final category = RegExp(r'NotAllowedError|NotReadableError|NotFoundError|OverconstrainedError|InvalidStateError|permission denied|requires audio or video constraints',caseSensitive:false).firstMatch(error);
+    return '${method?[1] ?? 'WebRTC'}: ${category?[0] ?? '原生调用失败'}';
+  }
+  return error.runtimeType.toString();
+}
+
 /// 邀请与 SDP/ICE 通过已有的设备直连通道传递，不接入公共信令或穿透服务。
 class Calls {
   Calls({required this.navigator, required this.send, required this.nameOf, CaptureAccess? access})
@@ -111,9 +131,12 @@ class Calls {
       case 'busy':
       case 'end':
         final remoteFailed = op == 'end' && data['failed'] == true;
+        final remoteStage = _stages[data['stage']];
+        if (remoteFailed && remoteStage != null) call._error = '对端：$remoteStage';
         call.finish(notify: false, failed: remoteFailed, reason: switch (op) {
           'busy' => '对方正在通话中',
           'decline' => '对方已拒绝',
+          'end' when remoteFailed && remoteStage != null => '对端失败：$remoteStage',
           _ => remoteFailed ? '对端连接失败，请查看对端诊断' : '对方已挂断',
         });
       case 'accept':
@@ -215,7 +238,7 @@ class _Session extends ChangeNotifier {
     try {
       await action();
     } catch (error) {
-      _error = error is PlatformException ? error.code : error.runtimeType.toString();
+      _error = _errorCode(error);
       if (!ended) finish(reason: '通话失败：$_stage', failed:true);
     }
   }
@@ -233,7 +256,9 @@ class _Session extends ChangeNotifier {
     if (owner._finished.length > 80) owner._finished.remove(owner._finished.first);
     if (notify) {
       final op = incoming && !accepted ? 'decline' : 'end';
-      unawaited(_bestEffort(() => owner.send(peer, {'op': op, 'id': id, if (failed) 'failed':true})));
+      final code = _stages.keys.where((key) => _stages[key] == _stage).firstOrNull;
+      unawaited(_bestEffort(() => owner.send(peer, {'op': op, 'id': id,
+        if (failed) 'failed':true, if (failed && code != null) 'stage':code})));
     }
     final media = _media;
     final camera = _camera;
@@ -272,16 +297,17 @@ class _Session extends ChangeNotifier {
     timeout = Timer(const Duration(seconds: 45), () => finish(reason: '连接超时：$_stage', failed:true));
     try {
       if (!await owner.access.ensure(Permission.microphone, ask: incoming)) {
-        finish(reason: '未授予麦克风权限');
+        finish(reason: '未授予麦克风权限',failed:true);
         return;
       }
       if (ended) return;
       if (video && !await owner.access.ensure(Permission.camera, ask: incoming)) {
-        finish(reason: '未授予相机权限');
+        finish(reason: '未授予相机权限',failed:true);
         return;
       }
-    } catch (_) {
-      if (!ended) finish(reason: '无法读取系统授权状态，请重试');
+    } catch (error) {
+      _error = _errorCode(error);
+      if (!ended) finish(reason: '无法读取系统授权状态，请重试',failed:true);
       return;
     }
     if (ended || !route.isCurrent) return;
@@ -304,7 +330,7 @@ class _Session extends ChangeNotifier {
           'video': video ? {'facingMode': 'user', 'width': 640, 'height': 480, 'frameRate': 24} : false,
         });
       } catch (error) {
-        _error = error is PlatformException ? error.code : error.runtimeType.toString();
+        _error = _errorCode(error);
         if (!ended) finish(reason: video ? '已授权，但无法启动相机或麦克风' : '已授权，但无法启动麦克风',failed:true);
         return;
       }
@@ -318,6 +344,7 @@ class _Session extends ChangeNotifier {
         return;
       }
       if (video) {
+        _progress('显示本机预览');
         await preview!.setSrcObject(stream: stream);
         if (ended) return;
       }

@@ -66,6 +66,17 @@ void main() {
 
   const invite = {'op': 'invite', 'id': 'abc', 'video': true};
 
+  testWidgets('接听后对方音轨初始化失败，在主叫端保留具体阶段', (t) async {
+    await start(t);
+    await calls.dial('乙', video:false);
+    await t.pumpAndSettle();
+    await calls.receive('乙', {'op':'end','id':sent.single['id'],'failed':true,'stage':'audio'});
+    await t.pumpAndSettle();
+    expect(find.text('对端失败：启动通话麦克风'),findsOneWidget);
+    expect(find.text('复制诊断'),findsOneWidget);
+    expect(calls.busy,isFalse);
+  });
+
   testWidgets('远端建立连接失败与普通挂断分开提示', (t) async {
     await start(t);
     await calls.dial('乙',video:true);

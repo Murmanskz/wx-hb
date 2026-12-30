@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import tempfile
+import time
 import xml.etree.ElementTree as ET
 
 
@@ -103,6 +105,49 @@ def adapt_call_capture(engine):
     engine.write_text(source.replace(marker, replacement))
 
 
+PERMISSION_REF = 'c93847f008e387647311f4036bc705a4fc0b9560'
+PERMISSION_REPO = 'https://gitcode.com/CPF-Flutter/flutter_permission_handler.git'
+
+
+def permission_plugin():
+    name = 'permission_handler_ohos'
+    vendor = Path('vendor')
+    vendor.mkdir(exist_ok=True)
+    target = vendor / name
+    marker = target / '.source-ref'
+    required = ('pubspec.yaml', 'ohos/oh-package.json5', 'ohos/src/main')
+    if (marker.is_file() and marker.read_text().strip() == PERMISSION_REF
+            and all((target / p).exists() for p in required)):
+        print('使用已缓存的鸿蒙权限插件', PERMISSION_REF, flush=True)
+        return str(target)
+    if target.exists():
+        raise RuntimeError('权限插件缓存不完整或版本不匹配，请清除此项 Actions 缓存')
+    # pub 的 git 依赖会执行 clone --mirror。只获取锁定的快照，失败时丢弃整个临时仓库。
+    for attempt in range(1, 5):
+        try:
+            with tempfile.TemporaryDirectory(dir=vendor) as tmp:
+                def git(*args):
+                    return subprocess.check_output(['git', '-c', 'http.version=HTTP/1.1', *args],
+                                                   cwd=tmp, timeout=120, text=True).strip()
+                git('init', '-q')
+                git('fetch', '--no-tags', '--depth=1', PERMISSION_REPO, PERMISSION_REF)
+                if git('rev-parse', 'FETCH_HEAD') != PERMISSION_REF:
+                    raise RuntimeError('权限插件提交校验失败')
+                git('checkout', 'FETCH_HEAD', '--', f'{name}/pubspec.yaml', f'{name}/ohos')
+                source = Path(tmp) / name
+                if not all((source / p).exists() for p in required):
+                    raise RuntimeError('权限插件缺少原生文件')
+                (source / '.source-ref').write_text(PERMISSION_REF)
+                source.rename(target)
+                return str(target)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if attempt == 4:
+                raise
+            delay = 3 * 2 ** (attempt - 1)
+            print(f'权限插件下载中断（{attempt}/4），{delay} 秒后重试', flush=True)
+            time.sleep(delay)
+
+
 def ohos_dependencies():
     # 直接依赖各端实现，不能只写 overrides，否则 Flutter 不会自动注册非默认平台插件。
     repo = 'https://gitcode.com/CPF-Flutter/flutter_packages.git'
@@ -115,10 +160,7 @@ def ohos_dependencies():
         plugins[name + '_ohos'] = {'git': {
             'url': repo, 'ref': ref, 'path': f'packages/{name}/{name}_ohos',
         }}
-    plugins['permission_handler_ohos'] = {'git': {
-        'url': 'https://gitcode.com/CPF-Flutter/flutter_permission_handler.git',
-        'ref': 'c93847f008e387647311f4036bc705a4fc0b9560', 'path': 'permission_handler_ohos',
-    }}
+    plugins['permission_handler_ohos'] = {'path': permission_plugin()}
     # 在运行器内适配锁定版本，不改全局 pub 缓存或其他项目。
     recorder = Path('vendor/record_ohos')
     ref = '4396313abb9aa24271bc30a2a6f85415480825f4'

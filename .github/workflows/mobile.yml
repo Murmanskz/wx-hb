@@ -54,16 +54,36 @@ jobs:
           test "$(git -C "$sdk" rev-parse HEAD)" = 4496580ac8668b23e2dfbd0b732c889f818e6e05
           echo "$sdk/bin" >> "$GITHUB_PATH"
           npm config set '@ohos:registry' https://repo.harmonyos.com/npm/
+      - name: 恢复鸿蒙权限插件缓存
+        if: matrix.platform == 'ohos'
+        id: permissions
+        uses: actions/cache/restore@v4
+        with:
+          path: vendor/permission_handler_ohos
+          key: ohos-permission-v1-${{ hashFiles('tool/configure_host.py') }}
       - name: 在临时目录生成原生宿主
         run: |
           flutter create --empty --no-pub --org com.lanternchat --project-name lan_chat --platforms=${{ matrix.platform }} "$RUNNER_TEMP/host"
           cp -R "$RUNNER_TEMP/host/${{ matrix.platform }}" .
           python3 tool/configure_host.py "${{ matrix.platform }}"
+      - name: 保存鸿蒙权限插件缓存
+        if: matrix.platform == 'ohos' && steps.permissions.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: vendor/permission_handler_ohos
+          key: ${{ steps.permissions.outputs.cache-primary-key }}
+      - name: 解析 Flutter 依赖
+        run: |
           if [ '${{ matrix.platform }}' = ohos ]; then
-            # 鸿蒙插件仓库缺失部分示例应用的 LFS 对象。只排除示例目录，保留运行库和插件资源。
-            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=lfs.fetchexclude \
-              GIT_CONFIG_VALUE_0='**/example/**,**/examples/**' \
-              flutter pub get
+            export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=lfs.fetchexclude
+            export GIT_CONFIG_VALUE_0='**/example/**,**/examples/**'
+            export GIT_CONFIG_KEY_1=http.version GIT_CONFIG_VALUE_1=HTTP/1.1
+            for attempt in 1 2 3; do
+              if flutter pub get; then break; else status=$?; fi
+              if [ "$status" -ne 69 ] || [ "$attempt" -eq 3 ]; then exit "$status"; fi
+              echo "依赖下载失败，准备第 $((attempt+1)) 次尝试"
+              sleep "$((5*attempt))"
+            done
           else
             flutter pub get
           fi

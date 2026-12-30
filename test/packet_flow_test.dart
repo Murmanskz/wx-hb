@@ -6,6 +6,28 @@ import 'package:lan_chat/packet.dart';
 import 'package:lan_chat/packet_form.dart';
 
 void main() {
+  testWidgets('涨停挂饰上下外伸，祝福语覆盖挂饰，领取后布局稳定', (t) async {
+    for (final claimed in [false,true]) {
+      final packet = Packet(cents:88,cover:Cover.fortune,mine:true);
+      if (claimed) packet.received = DateTime.now();
+      await t.pumpWidget(MaterialApp(theme:ThemeData.dark(),home:Scaffold(body:Center(
+        child:PacketCard(packet:packet,onTap:(){},onTools:null)))));
+      final card = t.getRect(find.byType(PacketCard));
+      final body = t.getRect(find.byKey(const ValueKey('packet-body')));
+      final art = t.getRect(find.byKey(const ValueKey('packet-art-fortune')));
+      final text = t.getRect(find.text('恭喜发财，大吉大利'));
+      expect(card.size,const Size(234,124));
+      expect(body.top-card.top,19);
+      expect(body.height,86);
+      expect(art.size,const Size(78,124));
+      expect(art.right,body.right);
+      expect(text.left-body.left,57);
+      expect(text.right,greaterThan(art.left));
+      expect(t.getRect(find.text('模拟红包')).left-body.left,12);
+      expect(t.takeException(),isNull);
+    }
+  });
+
   testWidgets('财神缩略图保持原图比例，已领取与大字模式不拉长封面', (t) async {
     for (final scale in [1.0, 1.5]) {
       final packet = Packet(cents: 88, cover: Cover.wealth, mine: true)
@@ -20,8 +42,8 @@ void main() {
       final image = find.descendant(of: thumb, matching: find.byType(Image));
       expect(t.widget<Image>(image).fit, BoxFit.contain);
       final greeting = find.text('恭喜发财，大吉大利');
-      expect(t.widget<Text>(greeting).maxLines, 2);
-      expect(t.getRect(greeting).right, lessThan(t.getRect(thumb).left));
+      expect(t.widget<Text>(greeting).maxLines, scale == 1 ? 1 : 2);
+      expect(t.getRect(greeting).right, lessThanOrEqualTo(t.getRect(find.byType(PacketCard)).right));
       expect(t.takeException(), isNull);
     }
   });

@@ -14,55 +14,72 @@ class PacketCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final decorated = packet.cover != Cover.classic;
-    final bg = packet.claimed ? (context.night ? const Color(0xffb47433) : const Color(0xfff5c68c))
-        : (context.night ? const Color(0xffda8737) : const Color(0xfffa9d3b));
-    final fg = packet.claimed ? (context.night ? const Color(0xfff9d1a2) : const Color(0xff794622)) : Colors.white;
-    return GestureDetector(onTap:onTap,onLongPress:onTools,behavior:HitTestBehavior.opaque,
-      child:SizedBox(width:236,child:LayoutBuilder(builder:(context,box) {
+    final fortune = packet.cover == Cover.fortune;
+    final claimed = packet.claimed;
+    final background = context.night
+        ? (claimed ? const Color(0xffb47433) : const Color(0xffe18d35))
+        : (claimed ? const Color(0xfff5c68c) : const Color(0xfffa9d3b));
+    final ink = claimed
+        ? (context.night ? const Color(0xfff2bf86) : const Color(0xff865127))
+        : const Color(0xfffff6ea);
+    final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    return GestureDetector(
+      onTap: onTap, onLongPress: onTools, behavior: HitTestBehavior.opaque,
+      child: SizedBox(width: 234, child: LayoutBuilder(builder: (context, box) {
+        // 参考图以 120px 头像对应 40dp；正文和挂饰共享坐标系，不分栏。
         final w = box.maxWidth;
-        // 原画与自制封面均为 3:4，缩略图独立于气泡文字高度。
-        final artWidth = w * .32;
-        final artHeight = artWidth * 4 / 3;
-        final inset = w * .035;
-        final top = decorated ? math.max(0.0, (artHeight - 86) / 2) : 0.0;
-        return Stack(clipBehavior:Clip.none,children:[
-          Positioned(top:top+16,left:packet.mine?null:-4,right:packet.mine?-4:null,
-            child:Transform.rotate(angle:math.pi/4,child:Container(width:9,height:9,color:bg))),
-          Positioned.fill(top:top,bottom:top,child:ClipRRect(borderRadius:BorderRadius.circular(5),
-            child:Stack(fit:StackFit.expand,children:[
-              ColoredBox(color:bg),
+        final k = w / 234;
+        final large = scale > 1.12 || w < 220;
+        final bodyHeight = large ? math.max(86.0, 74 * scale + 20) : 86.0;
+        final artHeight = (fortune ? 124 : 104) * k;
+        final top = decorated ? math.max(0.0, (artHeight - bodyHeight) / 2) : 0.0;
+        final head = bodyHeight - (large ? 16 * scale + 6 : 22);
+        final artWidth = fortune ? 78 * k : artHeight * .75;
+        final mark = ValueKey('packet-art-${packet.cover.name}');
+        return SizedBox(height: bodyHeight + 2 * top, child: Stack(clipBehavior: Clip.none, children: [
+          Positioned(top: top + 16, left: packet.mine ? null : -3.5, right: packet.mine ? -3.5 : null,
+            child: Transform.rotate(angle: math.pi / 4, child: Container(width: 9, height: 9,
+              decoration: BoxDecoration(color: background,borderRadius: BorderRadius.circular(1.5))))),
+          Positioned.fill(top: top, bottom: top, child: ClipRRect(
+            key: const ValueKey('packet-body'), borderRadius: BorderRadius.circular(4),
+            child: Stack(fit: StackFit.expand, children: [
+              ColoredBox(color: background),
               if (decorated) ...[
-                Positioned.fill(left:w*.22,child:packet.art(fit:BoxFit.cover,alignment:const Alignment(0,.1))),
-                DecoratedBox(decoration:BoxDecoration(gradient:LinearGradient(colors:[bg,bg,bg.withValues(alpha:.78),
-                  bg.withValues(alpha:.48)],stops:const [0,.24,.60,1]))),
+                // 书法底纹单独取原画中间的“涨”，不把整张原画压扁成横幅。
+                if (fortune) Image.asset('assets/covers/fortune_wash.png',fit:BoxFit.cover)
+                else Positioned.fill(left: w*.24, child: packet.art(alignment: const Alignment(0,-.34))),
+                DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+                  colors: [background,background,background.withValues(alpha:.53),background.withValues(alpha:.38)],
+                  stops: const [0,.36,.64,1]))),
               ],
             ]))),
-          Padding(padding:EdgeInsets.fromLTRB(12,top,decorated ? artWidth + inset + 7 : 10,top),child:Column(
-                mainAxisSize:MainAxisSize.min,
-                crossAxisAlignment:CrossAxisAlignment.start,children:[
-                  Container(constraints:const BoxConstraints(minHeight:66),
-                    padding:const EdgeInsets.symmetric(vertical:6),child:Row(children:[
-                    Opacity(opacity:packet.claimed ? .63 : 1,child:_TinyPacket(opened:packet.claimed)),
-                    const SizedBox(width:8),Expanded(child:Column(mainAxisSize:MainAxisSize.min,
-                      crossAxisAlignment:CrossAxisAlignment.start,children:[
-                        Text(packet.greeting,maxLines:2,overflow:TextOverflow.ellipsis,
-                          style:TextStyle(color:fg,fontSize:16,height:1.2)),
-                        if (packet.claimed) Text('已领取',style:TextStyle(fontSize:12,color:fg,height:1.45)),
-                      ])),
-                  ])),
-                  Divider(height:1,thickness:.5,color:Colors.black.withValues(alpha:.075)),
-                  Padding(padding:const EdgeInsets.symmetric(vertical:3),child:Text('模拟红包',
-                      style:TextStyle(color:fg,fontSize:11,height:1.25))),
-                ])),
-          if (decorated) Positioned(top:0,bottom:0,right:inset,width:artWidth,
-            child:Center(child:Container(key:ValueKey('packet-art-${packet.cover.name}'),
-              width:artWidth,height:artHeight,clipBehavior:Clip.antiAlias,
-              foregroundDecoration:BoxDecoration(borderRadius:BorderRadius.circular(5),border:Border.all(color:_gold,width:.6)),
-              decoration:BoxDecoration(borderRadius:BorderRadius.circular(5),
-                boxShadow:const [BoxShadow(color:Colors.black26,blurRadius:4,offset:Offset(0,1))]),
-              child:packet.art(fit:BoxFit.contain)))),
-        ]);
-      })));
+          if (decorated) Positioned(right: fortune ? 0 : 7*k, top: (bodyHeight+2*top-artHeight)/2,
+            width: artWidth, height: artHeight, child: fortune
+              ? Image.asset('assets/covers/fortune_card.png', key: mark, fit: BoxFit.contain)
+              : ClipRRect(key: mark, borderRadius: BorderRadius.circular(4), child: packet.art(fit: BoxFit.contain))),
+          if (decorated) Positioned(left: 45*k, right: 10*k, top: top+11, bottom: top+4,
+            child: DecoratedBox(decoration: BoxDecoration(borderRadius: BorderRadius.circular(3),
+              gradient: LinearGradient(colors: [background.withValues(alpha:0),
+                background.withValues(alpha:fortune ? .28 : .52),background.withValues(alpha:0)],
+                stops: const [0,.83,1])))),
+          Positioned(left: 16*k, top: top + (head-40)/2,
+            child: Opacity(opacity: claimed ? .65 : 1,child: _TinyPacket(opened: claimed))),
+          Positioned(left: 57*k, right: 10*k, top: top, height: head,
+            child: Column(mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text(packet.greeting, maxLines: large ? 2 : 1, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: ink, fontSize: 16, height: 1.25, fontWeight: FontWeight.w500,
+                    letterSpacing: .75, shadows: decorated ? const [Shadow(color: Colors.black26, blurRadius: 2)] : null)),
+                if (claimed) Text('已领取', style: TextStyle(fontSize: 12, height: 1.45, color: ink)),
+              ])),
+          Positioned(top: top+head, left: 12*k, right: 12*k,
+            child: const Divider(height: .5, thickness: .5, color: Color(0x1f633307))),
+          Positioned(top: top+head, bottom: top, left: 12*k,right: 12*k,
+            child: Align(alignment: Alignment.centerLeft, child: Text('模拟红包', maxLines: 1,
+              style: TextStyle(fontSize: 11, height: 1.1, color: ink.withValues(alpha: .76))))),
+        ]));
+      })),
+    );
   }
 }
 
@@ -71,13 +88,13 @@ class _TinyPacket extends StatelessWidget {
   final bool opened;
   @override
   Widget build(BuildContext context) => SizedBox(width:32,height:40,child:DecoratedBox(
-    decoration:BoxDecoration(color:opened?const Color(0xff994c27):const Color(0xffdb3e32),
-        borderRadius:BorderRadius.circular(3)),
+    decoration:BoxDecoration(color:opened?const Color(0xff994c27):const Color(0xffdf4948),
+        borderRadius:BorderRadius.circular(1.5)),
     child:Stack(alignment:Alignment.topCenter,children:[
-      Container(height:opened?14:18,decoration:BoxDecoration(color:opened?const Color(0xffbc8661):_vermillion,
-          borderRadius:const BorderRadius.vertical(top:Radius.circular(3),bottom:Radius.elliptical(16,5)))),
-      Positioned(top:opened?12:14,child:const CircleAvatar(radius:5,backgroundColor:_gold,
-          child:Text('¥',textScaler:TextScaler.noScaling,style:TextStyle(fontSize:8,height:1,color:Color(0xff945520))))),
+      Container(height:opened?14:19,decoration:BoxDecoration(color:opened?const Color(0xffbc8661):const Color(0xfffa524f),
+          borderRadius:const BorderRadius.vertical(top:Radius.circular(1.5),bottom:Radius.elliptical(16,5)))),
+      Positioned(top:opened?12:13.5,child:CircleAvatar(radius:5,backgroundColor:opened?_gold:const Color(0xffffca54),
+          child:const Text('¥',textScaler:TextScaler.noScaling,style:TextStyle(fontSize:8,height:1,color:Color(0xff945520))))),
     ])));
 }
 

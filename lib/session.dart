@@ -27,6 +27,16 @@ class Session extends ChangeNotifier {
   String? warning;
   bool ready = false;
   bool _disposed = false;
+  bool _background = false, _enabled = false, _checking = false;
+  Future<void>? _rebuild;
+  bool get recovering => _rebuild != null;
+  Timer? _monitor, _retryBind;
+  int _failures = 0, _ticks = 0;
+  InternetAddress? _bindAddress;
+  int _discoveryPort = 43738;
+  final _ports = <String,int>{};
+  DateTime _lastCheck = DateTime.now();
+  DateTime? _lastSilentRestart;
   Timer? _draft;
   List<String> addresses = [];
   final _sending = <String>{};
@@ -42,21 +52,152 @@ class Session extends ChangeNotifier {
   }
 
   Future<void> start({InternetAddress? bindAddress,int discoveryPort = 43738}) async {
-    if (_disposed || lan != null) return;
-    warning = null;
-    final network = lan = Lan(id: history.id, name: history.name,
-        privateKeySeed: history.seed, trustedFingerprints: history.pins,
-        bindAddress:bindAddress,discoveryPort:discoveryPort,
-        onPeer: _peer, onMessage: receive, onError: alert);
+    if (_disposed || _enabled) return;
+    _enabled = true;
+    _bindAddress = bindAddress;
+    _discoveryPort = discoveryPort;
+    await reconnect();
+  }
+
+  void background() {
+    if (_disposed || _background) return;
+    _background = true;
+    _monitor?.cancel();
+    _retryBind?.cancel();
+    _draft?.cancel();
+    unawaited(save());
+    // 不主动断开仍可用的监听；允许系统正常挂起应用。
+  }
+
+  Future<void> resume() async {
+    if (_disposed || !_enabled) return;
+    final paused = _background;
+    _background = false;
+    if (active != null) history.chats[active]?.unread = 0;
+    if (paused || !ready || DateTime.now().difference(_lastCheck).inSeconds >= 15) {
+      await reconnect();
+    } else {
+      // 权限对话框也会触发 inactive → resumed，不能因此中断正在建立的通话。
+      await _checkNetwork();
+    }
+  }
+
+  Future<void> reconnect() {
+    if (_disposed || !_enabled || _background) return Future.value();
+    if (_rebuild != null) return _rebuild!;
+    final done = Completer<void>();
+    _rebuild = done.future;
+    unawaited(_restart().whenComplete(() {
+      _rebuild = null;
+      done.complete();
+      refresh();
+    }));
+    return done.future;
+  }
+
+  Future<List<String>?> _addresses() async {
     try {
-      await network.start();
+      final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4)
+          .timeout(const Duration(seconds: 3));
+      return interfaces.expand((i) => i.addresses).map((a) => a.address).toSet().toList()..sort();
+    } catch (_) { return null; }
+  }
+
+  void _probeKnown(Lan network) {
+    for (final c in history.chats.values) {
+      if (c.approved && !c.online && c.host.isNotEmpty) {
+        network.probe(c.host,port:_ports[c.id]);
+      }
+    }
+  }
+
+  Future<void> _checkNetwork() async {
+    final network = lan;
+    if (_checking || recovering || _disposed || _background || network == null) return;
+    _checking = true;
+    try {
+      final now = DateTime.now();
+      final gap = now.difference(_lastCheck);
+      _lastCheck = now;
+      final current = await _addresses();
+      if (network != lan || _disposed || _background) return;
+      if (gap.inSeconds >= 15 || (current != null && current.join(',') != addresses.join(','))) {
+        await reconnect();
+        return;
+      }
+      _ticks++;
+      // Wi-Fi 断开再连可能仍分配相同 IP，旧 UDP 监听也可能不报错。
+      // 仅存在待发消息且所有可信设备均失联时低频重建，避免对端关机导致频繁重绑。
+      final known = history.chats.values.where((c) => c.approved);
+      if (_ticks >= 7 && !calls.busy && !known.any((c) => c.online) &&
+          known.any((c) => c.messages.any((m) => m.pending)) &&
+          (_lastSilentRestart == null || now.difference(_lastSilentRestart!).inMinutes >= 2)) {
+        _lastSilentRestart = now;
+        await reconnect();
+        return;
+      }
+      if (_ticks <= 3 || _ticks % 4 == 0) _probeKnown(network);
+      for (final c in history.chats.values.toList()) {
+        if (!c.approved || !c.online) continue;
+        if (!c.connected && (_ticks <= 3 || _ticks % 4 == 0)) {
+          unawaited(sync(c));
+        } else if (c.connected && _ticks % 4 == 0 && c.messages.any((m) => m.pending)) {
+          unawaited(_flush(c));
+        }
+      }
+    } finally { _checking = false; }
+  }
+
+  void _scheduleRetry() {
+    if (_background || _disposed || _retryBind?.isActive == true) return;
+    final delay = [1,2,4,8,15][_failures < 4 ? _failures : 4];
+    _failures++;
+    _retryBind = Timer(Duration(seconds:delay), () => unawaited(reconnect()));
+  }
+
+  Future<void> _restart() async {
+    _retryBind?.cancel();
+    _monitor?.cancel();
+    final old = lan;
+    lan = null;
+    old?.dispose();
+    ready = false;
+    _ticks = 0;
+    _sending.clear();
+    _syncing.clear();
+    _waiting.clear();
+    history.chats.removeWhere((_, c) => !c.approved);
+    for (final c in history.chats.values) {
+      c.online = c.connected = false;
+      for (final m in c.messages) { m.sending = false; }
+    }
+    warning = null;
+    refresh();
+    late final Lan network;
+    network = Lan(id: history.id, name: history.name,
+        privateKeySeed: history.seed, trustedFingerprints: history.pins,
+        bindAddress:_bindAddress,discoveryPort:_discoveryPort,
+        onPeer: (id,name,host,online) {
+          if (network == lan) _peer(id,name,host,online);
+        },
+        onMessage: (peer,body) async {
+          if (network != lan) throw StateError('旧连接');
+          await receive(peer,body);
+        },
+        onListenerLost: () { if (network == lan) _scheduleRetry(); },
+        onError: (message) { if (network == lan) alert(message); });
+    lan = network;
+    try {
+      await network.start().timeout(const Duration(seconds:10));
       if (_disposed || network != lan) return;
       ready = true;
-      try {
-        final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
-        addresses = interfaces.expand((i) => i.addresses).map((a) => a.address).toList();
-      } catch (_) {
-        addresses = [];
+      _failures = 0;
+      _probeKnown(network);
+      addresses = await _addresses() ?? [];
+      if (_disposed || network != lan) return;
+      _lastCheck = DateTime.now();
+      if (!_background) {
+        _monitor = Timer.periodic(const Duration(seconds: 4), (_) => unawaited(_checkNetwork()));
       }
       refresh();
     } catch (_) {
@@ -64,7 +205,8 @@ class Session extends ChangeNotifier {
       network.dispose();
       lan = null;
       ready = false;
-      alert('未能开启局域网，请检查网络权限和 Wi-Fi 后重试');
+      alert('局域网暂不可用，正在自动重试');
+      _scheduleRetry();
     }
   }
 
@@ -72,14 +214,15 @@ class Session extends ChangeNotifier {
     if (_disposed || id == history.id || id == demo.id || _declined.contains(id)) return;
     if (!history.chats.containsKey(id) && (!online || history.chats.length >= 128)) return;
     final chat = history.chats.putIfAbsent(id, () => Conversation(id,name));
-    final reconnect = online && (!chat.online || chat.host != host || !chat.connected);
+    // onPeer 也会在对方重启、IP 不变但 TCP 端口改变时触发。
+    if (online) _ports[id] = lan?.peerPort(id) ?? _discoveryPort;
     chat.host = host;
     chat.online = online;
     if (!chat.approved) chat.name = name;
     if (!online) {
       chat.connected = false;
       if (!chat.approved) history.chats.remove(id);
-    } else if (chat.approved && reconnect) {
+    } else if (chat.approved) {
       unawaited(sync(chat));
     }
     refresh();
@@ -100,6 +243,7 @@ class Session extends ChangeNotifier {
 
   Future<void> forget(Conversation chat) async {
     _declined.add(chat.id);
+    _ports.remove(chat.id);
     chat.approved = false;
     chat.connected = false;
     history.chats.remove(chat.id);
@@ -130,24 +274,28 @@ class Session extends ChangeNotifier {
   }
 
   Future<void> _profile(Conversation c) async {
-    if (!c.connected || !c.approved) return;
+    final network = lan;
+    if (network == null || !c.connected || !c.approved) return;
     try {
-      await lan?.send(c.id, {'type':'profile','name': history.name,
+      await network.send(c.id, {'type':'profile','name': history.name,
         'avatar': history.avatar == null ? null : base64Encode(history.avatar!)});
     } catch (_) {
-      if (c.connected) alert('资料同步失败，可在设备列表重新连接');
+      if (network == lan && c.connected) alert('资料同步失败，可在设备列表重新连接');
     }
   }
 
   Future<void> sync(Conversation c) async {
-    if (lan == null || !c.online || !c.approved || !_syncing.add(c.id)) return;
+    final network = lan;
+    if (network == null || !c.online || !c.approved || !_syncing.add(c.id)) return;
     try {
-      await lan!.send(c.id, {'type':'hello'});
-      if (c.connected) await _flush(c);
+      await network.send(c.id, {'type':'hello'});
+      if (network == lan && c.connected) await _flush(c);
     } catch (_) {
-      if (!c.connected) alert('无法连接 ${c.name}，请确认双方已开启邻聊');
+      if (network != lan || !c.approved) return;
+      c.connected = false;
+      refresh();
     } finally {
-      _syncing.remove(c.id);
+      if (network == lan) _syncing.remove(c.id);
     }
   }
 
@@ -169,13 +317,15 @@ class Session extends ChangeNotifier {
         refresh();
         return;
       }
+      final network = lan!;
       c.connected = true;
       try {
-        await lan!.send(peer, {'type':'accepted'});
+        await network.send(peer, {'type':'accepted'});
       } catch (_) {
-        c.connected = false;
+        if (network == lan) c.connected = false;
         rethrow;
       }
+      if (network != lan) return;
       unawaited(_connected(c));
       return;
     }
@@ -223,7 +373,7 @@ class Session extends ChangeNotifier {
     final msg = await history.decodeIncoming(body);
     if (!c.approved || _disposed) throw StateError('连接已关闭');
     c.messages.add(msg);
-    if (active != c.id) c.unread++;
+    if (_background || active != c.id) c.unread++;
     refresh();
     await history.save();
   }
@@ -245,36 +395,53 @@ class Session extends ChangeNotifier {
     unawaited(_flush(c));
   }
 
-  Future<void> retry(Conversation chat) => chat.connected ? _flush(chat) : sync(chat);
+  Future<void> retry(Conversation chat) {
+    if (!chat.online || !ready) return reconnect();
+    return chat.connected ? _flush(chat) : sync(chat);
+  }
 
   Future<void> _flush(Conversation c) async {
-    if (lan == null || !c.connected || !c.approved) return;
+    final network = lan;
+    if (network == null || !c.connected || !c.approved) return;
     if (!_sending.add(c.id)) {
       _waiting.add(c.id);
       return;
     }
     try {
       for (final m in c.messages.where((m) => m.pending).toList()) {
-        if (!c.connected || _disposed || !c.approved) break;
+        if (network != lan || !c.connected || _disposed || !c.approved) break;
         m.sending = true;
         refresh();
         try {
           final data = m.mine ? {'type':'message', ...await m.wire()} : {'type':'receipt','id':m.id};
-          if (!c.approved || !c.connected || _disposed) break;
-          await lan!.send(c.id,data);
+          if (network != lan || !c.approved || !c.connected || _disposed) break;
+          await network.send(c.id,data);
+          if (network != lan) break;
           m.pending = false;
           await save();
+        } on SocketException {
+          if (network != lan) break;
+          c.connected = false;
+          if (c.online && c.approved && c.host.isNotEmpty) {
+            network.probe(c.host,port:_ports[c.id]);
+          }
+          break;
         } catch (_) {
+          if (network != lan) break;
           alert('有消息未送达，点消息旁的重试按钮重新发送');
           if (!c.connected) break;
         } finally {
-          m.sending = false;
-          refresh();
+          if (network == lan) {
+            m.sending = false;
+            refresh();
+          }
         }
       }
     } finally {
-      _sending.remove(c.id);
-      if (_waiting.remove(c.id)) unawaited(_flush(c));
+      if (network == lan) {
+        _sending.remove(c.id);
+        if (_waiting.remove(c.id)) unawaited(_flush(c));
+      }
     }
   }
 
@@ -288,9 +455,12 @@ class Session extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _monitor?.cancel();
+    _retryBind?.cancel();
     _draft?.cancel();
     calls.dispose();
     lan?.dispose();
+    lan = null;
     super.dispose();
   }
 }

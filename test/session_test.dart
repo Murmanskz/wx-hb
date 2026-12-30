@@ -42,6 +42,42 @@ void main() {
     await until(a,()=>message.packet!.claimed);
     await until(b,()=>!toA.messages.single.pending);
     expect(toB.messages.single.packet!.amount,'0.88');
+
+    // 模拟锁屏后旧套接字已失效，双方的在线缓存都不再可靠。
+    final old = a.lan!;
+    final pin = old.fingerprint(a.history.id);
+    a.background();
+    old.dispose();
+    toB.online = toB.connected = false;
+    toA.online = toA.connected = false;
+    final queued = Message('锁屏时待发',mine:true);
+    a.post(toB,queued);
+    await Future.wait([a.resume(),a.resume()]);
+    expect(a.lan, isNot(same(old)));
+    expect(a.lan!.fingerprint(a.history.id),pin);
+    await until(a,()=>toB.connected && !queued.pending);
+    await until(b,()=>toA.connected && toA.messages.length == 2);
+    expect(toA.messages.last.text,'锁屏时待发');
+    final reply = Message('已恢复',mine:true);
+    b.post(toA,reply);
+    await until(b,()=>!reply.pending);
+    expect(toB.messages.last.text,'已恢复');
+    expect(toA.messages.where((m)=>m.id==queued.id).length,1);
+  });
+
+  test('短暂失焦不重建，恢复后重绑，退出后不重新启动', () async {
+    final session = Session(History.memory());
+    await session.start(bindAddress:InternetAddress.loopbackIPv4,discoveryPort:0);
+    final first = session.lan;
+    await session.resume();
+    expect(session.lan,same(first));
+    session.background();
+    await session.resume();
+    expect(session.ready,isTrue);
+    expect(session.lan,isNot(same(first)));
+    session.dispose();
+    await session.resume();
+    expect(session.lan,isNull);
   });
 
   test('双方同意前拒收，重发只保留一条，领取回执只更新原红包', () async {

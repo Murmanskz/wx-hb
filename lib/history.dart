@@ -94,11 +94,12 @@ class Conversation {
   }
   String receipt(Message msg) => msg.mine ? '${name}领取了你的模拟红包' : '你领取了${name}的模拟红包';
   Map<String,dynamic> toJson() => {
-    'id': id,'name': name,'draft': draft,'quote': quote,'approved': approved,'unread': unread,
+    'id': id,'name': name,'host':host,'draft': draft,'quote': quote,'approved': approved,'unread': unread,
     'avatar': avatar == null ? null : base64Encode(avatar!),
     'messages': messages.map((m) => m.toJson()).toList(),
   };
   factory Conversation.restore(Map<String,dynamic> data, Directory dir) => Conversation(data['id'],data['name'])
+    ..host = data['host'] as String? ?? ''
     ..draft = data['draft'] ..quote = data['quote'] ..approved = data['approved']
     ..unread = data['unread'] ..avatar = data['avatar'] == null ? null : base64Decode(data['avatar'])
     ..messages.addAll((data['messages'] as List).map((m) => Message.restore(m,dir)));

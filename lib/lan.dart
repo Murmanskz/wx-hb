@@ -45,7 +45,7 @@ class Lan {
   Lan({required this.id, required String name, required this.onPeer,
       required this.onMessage, required this.onError,
       List<int>? privateKeySeed, this.trustedFingerprints,
-      InternetAddress? bindAddress, int discoveryPort = 43738})
+      InternetAddress? bindAddress, int discoveryPort = 43738, this.onListenerLost})
       : _name = name, _seed = privateKeySeed == null ? null : Uint8List.fromList(privateKeySeed),
         _bind = bindAddress ?? InternetAddress.anyIPv4, _port = discoveryPort;
 
@@ -56,9 +56,14 @@ class Lan {
   final void Function(String id, String name, String host, bool online) onPeer;
   final Future<void> Function(String peer, Map<String, dynamic> body) onMessage;
   final void Function(String) onError;
+  final void Function()? onListenerLost;
   final InternetAddress _bind;
   final int _port;
   int get discoveryPort => _udp?.port ?? _port;
+  int? peerPort(String peer) => _peers[peer]?.udp;
+  void _lost() {
+    if (!_closed) onListenerLost?.call();
+  }
   final _exchange = X25519();
   final _kdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
   final _cipher = Chacha20.poly1305Aead();
@@ -69,6 +74,12 @@ class Lan {
 
   final _peers = <String, _Peer>{};
   final _sockets = <Socket>{};
+  final _outbound = <Socket,String>{};
+  void _cancelOldEndpoint(String id) {
+    for (final entry in _outbound.entries.toList()) {
+      if (entry.value == id) entry.key.destroy();
+    }
+  }
   final _receipts = <String, Future<bool>>{};
   final _pending = <String>{};
   final _warnings = <String>{};
@@ -100,7 +111,7 @@ class Lan {
       final tcp = await ServerSocket.bind(_bind, 0, backlog: 12);
       if (_closed) { await tcp.close(); return; }
       _server = tcp;
-      tcp.listen(_accept, onError: (_) => _warn('接收连接失败'));
+      tcp.listen(_accept, onError: (_) => _warn('接收连接失败'), onDone:_lost);
       final udp = await RawDatagramSocket.bind(_bind, _port, reuseAddress: false);
       if (_closed) { udp.close(); return; }
       _udp = udp;
@@ -114,7 +125,7 @@ class Lan {
           _discoveries++;
           unawaited(_discover(packet));
         }
-      }, onError: (_) => _warn('局域网发现失败，请尝试手动输入地址'));
+      }, onError: (_) => _warn('局域网发现失败，请尝试手动输入地址'), onDone:_lost);
       _timer = Timer.periodic(_interval, (_) => _tick());
       _tick();
     } catch (_) {
@@ -141,6 +152,7 @@ class Lan {
     for (final peer in _peers.values.toList()) {
       if (peer.seen.elapsed > const Duration(seconds: 22)) {
         _peers.remove(peer.id);
+        _cancelOldEndpoint(peer.id);
         onPeer(peer.id, peer.name, peer.host.address, false);
       } else if (peer.seen.elapsed >= _interval) {
         _hello(peer.host, peer.udp);
@@ -241,6 +253,9 @@ class Lan {
       final active = _peers[who];
       if ((active != null && active.fingerprint != fp) || (active == null && _peers.length >= _maxPeers)) return;
       _peers[who] = _Peer(who, name, packet.address, packet.port, port, pub, fp, key);
+      if (active != null && (active.tcp != port || active.host.address != packet.address.address)) {
+        _cancelOldEndpoint(who);
+      }
       if (active == null || active.name != name || active.host.address != packet.address.address || active.tcp != port) {
         onPeer(who, name, packet.address.address, true);
       }
@@ -295,10 +310,14 @@ class Lan {
     final initialPin = trustedFingerprints?[peer.id];
     final socket = await Socket.connect(peer.host, peer.tcp, timeout: const Duration(seconds: 4));
     _sockets.add(socket);
+    _outbound[socket] = peer.id;
     final reader = _Reader(socket);
     final deadline = Timer(const Duration(seconds: 125), socket.destroy);
     try {
-      if (_closed) throw const SocketException('已关闭');
+      final latest = _peers[peer.id];
+      if (_closed || latest == null || latest.tcp != peer.tcp || latest.host.address != peer.host.address) {
+        throw const SocketException('对端地址已失效');
+      }
       socket.add(ascii.encode('$id$token'));
       socket.add((ByteData(4)..setUint32(0, data.length)).buffer.asUint8List());
       await socket.flush().timeout(const Duration(seconds: 4));
@@ -322,6 +341,7 @@ class Lan {
       return clear.single == 1;
     } finally {
       deadline.cancel();
+      _outbound.remove(socket);
       _sockets.remove(socket);
       socket.destroy();
     }

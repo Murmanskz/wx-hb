@@ -58,11 +58,10 @@ class _LaunchState extends State<Launch> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final model = session;
     if (model == null) return;
-    if (state == AppLifecycleState.paused) unawaited(model.save());
-    if (state == AppLifecycleState.resumed) {
-      for (final chat in model.history.chats.values) {
-        if (chat.online && chat.approved) unawaited(model.sync(chat));
-      }
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      model.background();
+    } else if (state == AppLifecycleState.resumed) {
+      unawaited(model.resume());
     }
   }
   @override
@@ -141,12 +140,16 @@ class Inbox extends StatelessWidget {
     return Scaffold(backgroundColor:context.surface,
       appBar:AppBar(title:const Text('邻聊'),leading:IconButton(tooltip:'我与局域网',
         icon:Avatar(mine:true,size:31,bytes:session.history.avatar),onPressed:()=>Navigator.push(context,
-          MaterialPageRoute<void>(builder:(_)=>Profile(session)))),actions:const [AppearanceButton()]),
+          MaterialPageRoute<void>(builder:(_)=>Profile(session)))),actions:[
+            if (session.history.directory != null) IconButton(tooltip:'重新发现设备',
+              onPressed:session.recovering || session.calls.busy ? null : session.reconnect,
+              icon:const Icon(Icons.refresh)),const AppearanceButton()]),
       body: SafeArea(child:ListView(children:[
         if (session.warning != null) ListTile(title:Text(session.warning!,style:const TextStyle(fontSize:13)),
           trailing:IconButton(icon:const Icon(Icons.close),onPressed:(){session.warning = null;session.refresh();})),
+        if (session.recovering) const LinearProgressIndicator(minHeight:2),
         if (!session.ready && session.history.directory != null && session.lan == null)
-          TextButton(onPressed:session.start,child:const Text('重试局域网连接')),
+          TextButton(onPressed:session.reconnect,child:const Text('重试局域网连接')),
         for (final c in [...chats,session.demo]) ...[
           tile(context,c),Divider(height:1,indent:76,thickness:.5,color:Theme.of(context).dividerColor),
         ],
@@ -343,7 +346,8 @@ class _ChatState extends State<Chat> {
           child: Divider(height: .5, thickness: .5, color: Theme.of(context).dividerColor))),
       body: SafeArea(bottom: false, child: LayoutBuilder(builder: (context, bounds) => Column(children: [
         if (!chat.demo && !chat.connected && bounds.maxHeight > 160)
-          TextButton(onPressed:()=>widget.session.sync(chat),child:Text(chat.online ? '等待对方确认 · 重新连接' : '设备离线 · 消息将在重连后发送')),
+          TextButton(onPressed:()=>widget.session.retry(chat),child:Text(widget.session.recovering ? '正在恢复局域网连接…' :
+              chat.online ? '等待对方确认 · 重新连接' : '设备离线 · 点此重新发现并补发')),
         Expanded(child: GestureDetector(behavior: HitTestBehavior.opaque,
           onTap: () => composer.currentState?.dismiss(),
           child: Align(alignment: Alignment.topCenter, child: ListView.builder(

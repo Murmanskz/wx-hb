@@ -21,7 +21,8 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     final store = await History.open(dir);
     store.name = '林间';
-    final chat = Conversation('abcd', '邻居')..approved = true..draft = '到家了';
+    final chat = Conversation('abcd', '邻居')..approved = true..draft = '到家了'
+      ..host = '192.168.1.20'..online = true..connected = true;
     store.chats[chat.id] = chat;
     final packet = Packet(cents: 56, cover: Cover.stars)..received = DateTime.now();
     chat.messages.add(Message.envelope(packet)..pending = true);
@@ -31,6 +32,8 @@ void main() {
     expect(again.name, '林间');
     final restored = again.chats['abcd']!;
     expect(restored.online, isFalse);
+    expect(restored.connected, isFalse);
+    expect(restored.host, '192.168.1.20');
     expect(restored.draft, '到家了');
     expect(restored.messages.single.packet!.amount, '0.56');
     expect(restored.messages.single.packet!.claimed, isTrue);

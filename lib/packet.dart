@@ -20,28 +20,33 @@ class PacketCard extends StatelessWidget {
     return GestureDetector(onTap:onTap,onLongPress:onTools,behavior:HitTestBehavior.opaque,
       child:SizedBox(width:236,child:LayoutBuilder(builder:(context,box) {
         final w = box.maxWidth;
-        final top = decorated ? 19.0 : 0.0;
-        final scale = MediaQuery.textScalerOf(context).scale(16)/16;
-        final h = math.max(86.0,84*scale);
-        return SizedBox(height:h+2*top,child:Stack(clipBehavior:Clip.none,children:[
+        // 原画与自制封面均为 3:4，缩略图独立于气泡文字高度。
+        final artWidth = w * .32;
+        final artHeight = artWidth * 4 / 3;
+        final inset = w * .035;
+        final top = decorated ? math.max(0.0, (artHeight - 86) / 2) : 0.0;
+        return Stack(clipBehavior:Clip.none,children:[
           Positioned(top:top+16,left:packet.mine?null:-4,right:packet.mine?-4:null,
             child:Transform.rotate(angle:math.pi/4,child:Container(width:9,height:9,color:bg))),
           Positioned.fill(top:top,bottom:top,child:ClipRRect(borderRadius:BorderRadius.circular(5),
             child:Stack(fit:StackFit.expand,children:[
               ColoredBox(color:bg),
               if (decorated) ...[
-                Positioned.fill(left:w*.22,child:packet.art(alignment:const Alignment(0,.1))),
-                DecoratedBox(decoration:BoxDecoration(gradient:LinearGradient(colors:[bg,bg,bg.withValues(alpha:.72),
-                  bg.withValues(alpha:.12)],stops:const [0,.24,.60,1]))),
+                Positioned.fill(left:w*.22,child:packet.art(fit:BoxFit.cover,alignment:const Alignment(0,.1))),
+                DecoratedBox(decoration:BoxDecoration(gradient:LinearGradient(colors:[bg,bg,bg.withValues(alpha:.78),
+                  bg.withValues(alpha:.48)],stops:const [0,.24,.60,1]))),
               ],
-              Padding(padding:EdgeInsets.only(left:13,right:decorated?w*.29:10),child:Column(
+            ]))),
+          Padding(padding:EdgeInsets.fromLTRB(12,top,decorated ? artWidth + inset + 7 : 10,top),child:Column(
+                mainAxisSize:MainAxisSize.min,
                 crossAxisAlignment:CrossAxisAlignment.start,children:[
-                  Expanded(child:Row(children:[
+                  Container(constraints:const BoxConstraints(minHeight:66),
+                    padding:const EdgeInsets.symmetric(vertical:6),child:Row(children:[
                     Opacity(opacity:packet.claimed ? .63 : 1,child:_TinyPacket(opened:packet.claimed)),
-                    const SizedBox(width:9),Expanded(child:Column(mainAxisSize:MainAxisSize.min,
+                    const SizedBox(width:8),Expanded(child:Column(mainAxisSize:MainAxisSize.min,
                       crossAxisAlignment:CrossAxisAlignment.start,children:[
-                        Text(packet.greeting,maxLines:1,overflow:TextOverflow.ellipsis,
-                          style:TextStyle(color:fg,fontSize:16,height:1.25)),
+                        Text(packet.greeting,maxLines:2,overflow:TextOverflow.ellipsis,
+                          style:TextStyle(color:fg,fontSize:16,height:1.2)),
                         if (packet.claimed) Text('已领取',style:TextStyle(fontSize:12,color:fg,height:1.45)),
                       ])),
                   ])),
@@ -49,13 +54,14 @@ class PacketCard extends StatelessWidget {
                   Padding(padding:const EdgeInsets.symmetric(vertical:3),child:Text('模拟红包',
                       style:TextStyle(color:fg,fontSize:11,height:1.25))),
                 ])),
-            ]))),
-          if (decorated) Positioned(top:0,bottom:0,right:w*.04,width:w*.256,
-            child:Container(key:ValueKey('packet-art-${packet.cover.name}'),clipBehavior:Clip.antiAlias,
-              decoration:BoxDecoration(borderRadius:BorderRadius.circular(5),border:Border.all(color:_gold,width:1),
+          if (decorated) Positioned(top:0,bottom:0,right:inset,width:artWidth,
+            child:Center(child:Container(key:ValueKey('packet-art-${packet.cover.name}'),
+              width:artWidth,height:artHeight,clipBehavior:Clip.antiAlias,
+              foregroundDecoration:BoxDecoration(borderRadius:BorderRadius.circular(5),border:Border.all(color:_gold,width:.6)),
+              decoration:BoxDecoration(borderRadius:BorderRadius.circular(5),
                 boxShadow:const [BoxShadow(color:Colors.black26,blurRadius:4,offset:Offset(0,1))]),
-              child:packet.art(fit:BoxFit.fill))),
-        ]));
+              child:packet.art(fit:BoxFit.contain)))),
+        ]);
       })));
   }
 }

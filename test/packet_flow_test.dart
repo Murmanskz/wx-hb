@@ -2,8 +2,30 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lan_chat/main.dart' as app;
 import 'package:lan_chat/history.dart';
+import 'package:lan_chat/packet.dart';
+import 'package:lan_chat/packet_form.dart';
 
 void main() {
+  testWidgets('财神缩略图保持原图比例，已领取与大字模式不拉长封面', (t) async {
+    for (final scale in [1.0, 1.5]) {
+      final packet = Packet(cents: 88, cover: Cover.wealth, mine: true)
+        ..received = DateTime.now();
+      await t.pumpWidget(MaterialApp(home: Scaffold(body: Center(child: MediaQuery(
+        data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+        child: PacketCard(packet: packet, onTap: () {}, onTools: null),
+      )))));
+      final thumb = find.byKey(const ValueKey('packet-art-wealth'));
+      final size = t.getSize(thumb);
+      expect(size.aspectRatio, closeTo(720 / 960, .001));
+      final image = find.descendant(of: thumb, matching: find.byType(Image));
+      expect(t.widget<Image>(image).fit, BoxFit.contain);
+      final greeting = find.text('恭喜发财，大吉大利');
+      expect(t.widget<Text>(greeting).maxLines, 2);
+      expect(t.getRect(greeting).right, lessThan(t.getRect(thumb).left));
+      expect(t.takeException(), isNull);
+    }
+  });
+
   Future<void> tap(WidgetTester t, Finder target) async {
     await t.tap(target);
     await t.pumpAndSettle();

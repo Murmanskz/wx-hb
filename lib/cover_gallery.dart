@@ -15,7 +15,7 @@ Widget _art(Cover cover, Uint8List? bytes, {BoxFit fit = BoxFit.cover,
     return bytes == null ? const ColoredBox(color: _paperRed) : Image.memory(bytes,
         fit:fit,alignment:alignment,errorBuilder:fallback,cacheWidth:480);
   }
-  return Image.asset('assets/covers/${cover.name}.png',fit:fit,alignment:alignment,errorBuilder:fallback);
+  return Image.asset(cover.asset,fit:fit,alignment:alignment,errorBuilder:fallback);
 }
 
 class _Pocket extends CustomPainter {
@@ -92,6 +92,7 @@ class _Gallery extends StatefulWidget {
 
 class _GalleryState extends State<_Gallery> {
   bool search = false, busy = false;
+  bool museumOnly = false;
   String query = '';
   late Uint8List? custom = widget.current.bytes;
   final scroll = ScrollController();
@@ -159,7 +160,8 @@ class _GalleryState extends State<_Gallery> {
 
   @override
   Widget build(BuildContext context) {
-    final styles = Cover.values.where((c)=>(c!=Cover.custom || custom!=null) && c.label.contains(query.trim())).toList();
+    final styles = Cover.values.where((c)=>(c!=Cover.custom || custom!=null) &&
+        (search || !museumOnly || c.museum) && c.label.contains(query.trim())).toList();
     final unit = (MediaQuery.sizeOf(context).width / 442).clamp(.8,1.2).toDouble();
     return Scaffold(backgroundColor:context.night ? const Color(0xff111111) : const Color(0xffededed),
       appBar:AppBar(backgroundColor:Colors.transparent,leading:const CloseButton(),
@@ -175,6 +177,14 @@ class _GalleryState extends State<_Gallery> {
                 action(Icons.add_circle_outline,busy?'正在制作…':'制作我的封面',make),
                 action(Icons.card_giftcard_outlined,'领封面',browse),
               ]))))),
+          if (!search) SliverToBoxAdapter(child:Padding(padding:const EdgeInsets.fromLTRB(12,0,12,8),
+            child:Wrap(spacing:8,children:[
+              for (final item in [false,true]) ChoiceChip(
+                label:Text(item?'馆藏系列':'全部'),selected:museumOnly==item,
+                showCheckmark:false,selectedColor:_vermilion,
+                labelStyle:TextStyle(color:museumOnly==item?Colors.white:context.ink),
+                onSelected:(_)=>setState(()=>museumOnly=item)),
+            ]))),
           if (styles.isEmpty) const SliverToBoxAdapter(child:Padding(padding:EdgeInsets.all(40),child:Center(child:Text('没有匹配的封面')))),
           SliverPadding(padding:EdgeInsets.symmetric(horizontal:8*unit,vertical:search?8:0),
             sliver:SliverGrid.builder(gridDelegate:SliverGridDelegateWithFixedCrossAxisCount(

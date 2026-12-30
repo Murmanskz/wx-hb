@@ -5,6 +5,17 @@ import 'package:lan_chat/history.dart';
 import 'package:lan_chat/packet_form.dart';
 
 void main() {
+  test('馆藏封面均有本地图片，跨端消息只传稳定标识', () async {
+    final history = History.memory();
+    for (final id in ['dragon','egret','goldfish','peacock','sakura','wave','harvest','sunflower']) {
+      final cover = Cover.values.byName(id);
+      expect(await File('assets/covers/$id.webp').length(), greaterThan(1024));
+      final data = await Message.envelope(Packet(cents: 88,cover: cover,mine:true)).wire();
+      expect(data.containsKey('art'),isFalse);
+      expect((await history.decodeIncoming(data)).packet!.cover,cover);
+    }
+  });
+
   test('自制封面随红包同步，缺失或非图片的内容应拒绝', () async {
     final bytes = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
     final msg = Message.envelope(Packet(cents: 18,cover: Cover.custom,customArt:bytes,mine:true));

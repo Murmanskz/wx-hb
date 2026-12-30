@@ -3,13 +3,22 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: '发布方式（仅 main 可发布；正式版需要 Android 签名）'
+        type: choice
+        default: none
+        options:
+          - none
+          - prerelease
+          - release
 
 permissions:
   contents: read
 
 concurrency:
-  group: mobile-${{ github.ref }}
-  cancel-in-progress: true
+  group: mobile-${{ github.ref }}-${{ inputs.publish || 'none' }}
+  cancel-in-progress: ${{ !inputs.publish || inputs.publish == 'none' }}
 
 jobs:
   mobile:
@@ -22,11 +31,9 @@ jobs:
         include:
           - platform: android
             java: '17'
-            artifact: android-debug
             output: build/app/outputs/flutter-apk/app-debug.apk
           - platform: ohos
             java: '21'
-            artifact: harmony-arm64-unsigned
             output: ohos/entry/build/default/outputs/default/entry-default-unsigned.hap
     steps:
       - uses: actions/checkout@v4
@@ -106,16 +113,106 @@ jobs:
           PY
             exit 1
           fi
-      - name: 构建调试包
+      - name: 构建应用
+        env:
+          MODE: ${{ inputs.publish || 'none' }}
         run: |
+          mkdir dist
           if [ '${{ matrix.platform }}' = android ]; then
-            flutter build apk --debug --no-pub
+            if [ "$MODE" = release ]; then
+              # 不允许 Flutter 模板以调试证书签署正式包。签名在隔离任务中进行。
+              python3 - <<'PY'
+          from pathlib import Path
+          path = Path('android/app/build.gradle.kts')
+          source = path.read_text()
+          old = 'signingConfig = signingConfigs.getByName("debug")'
+          if source.count(old) != 1:
+              raise SystemExit('Android Gradle 模板已变化，请核对签名配置')
+          path.write_text(source.replace(old, 'signingConfig = null'))
+          PY
+              flutter build apk --release --no-pub
+              apk=(build/app/outputs/flutter-apk/*release*.apk)
+              test "${#apk[@]}" = 1
+              cp "${apk[0]}" dist/android-unsigned.apk
+            else
+              flutter build apk --debug --no-pub
+              cp '${{ matrix.output }}' dist/android-debug.apk
+            fi
           else
-            flutter build hap --no-pub --debug --no-codesign --target-platform ohos-arm64
+            mode=debug
+            if [ "$MODE" = release ]; then mode=release; fi
+            flutter build hap --no-pub "--$mode" --no-codesign --target-platform ohos-arm64
+            cp '${{ matrix.output }}' "dist/harmony-arm64-$mode-unsigned.hap"
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}-${{ github.sha }}
-          path: ${{ matrix.output }}
+          name: ${{ matrix.platform }}-${{ inputs.publish || 'none' }}-${{ github.sha }}
+          path: dist/*
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    needs: mobile
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.publish == 'prerelease' || inputs.publish == 'release')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      MODE: ${{ inputs.publish }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-${{ inputs.publish }}-${{ github.sha }}'
+          merge-multiple: true
+          path: packages
+      - name: 使用发布证书签署 Android APK
+        if: inputs.publish == 'release'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE:?未配置 ANDROID_KEYSTORE_BASE64}" "${STORE_PASS:?未配置 ANDROID_STORE_PASSWORD}"
+          : "${KEY_ALIAS:?未配置 ANDROID_KEY_ALIAS}" "${KEY_PASS:?未配置 ANDROID_KEY_PASSWORD}"
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/signing.XXXXXX")
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$key"
+          signer=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$signer" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASS \
+            --key-pass env:KEY_PASS --out packages/android-release.apk packages/android-unsigned.apk
+          "$signer" verify --verbose packages/android-release.apk
+      - name: 创建 GitHub Release 并附带校验文件
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(awk '$1=="version:" {print $2}' pubspec.yaml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]
+          tag="v${version%+*}"
+          preview=false
+          android=release
+          if [ "$MODE" = prerelease ]; then
+            tag="$tag-preview.${GITHUB_RUN_NUMBER}"
+            preview=true
+            android=debug
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1 || gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::版本 $tag 已存在，请更新版本号或重新发起预发布"
+            exit 1
+          fi
+          mkdir publish
+          cp "packages/android-$android.apk" "publish/lan-chat-$tag-android-$android.apk"
+          cp "packages/harmony-arm64-$android-unsigned.hap" "publish/lan-chat-$tag-ohos-arm64-unsigned.hap"
+          cp COVER_SOURCES.md publish/
+          (cd publish && sha256sum *.apk *.hap > SHA256SUMS.txt)
+          gh release create "$tag" publish/* --target "$GITHUB_SHA" --title "邻聊 $tag" \
+            --notes "Android：$android APK。鸿蒙：ARM64 未签名 HAP，需要自行签名后安装。模拟红包不涉及真实资金。提交：$GITHUB_SHA" \
+            --draft --prerelease="$preview"
+          gh release edit "$tag" --draft=false --prerelease="$preview"

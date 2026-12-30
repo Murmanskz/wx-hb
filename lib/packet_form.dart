@@ -17,9 +17,19 @@ enum Cover {
   koi('锦鲤纳福', Color(0xffb94732), Color(0xff963c28), Icons.water),
   stars('星夜', Color(0xff50549b), Color(0xff25234d), Icons.auto_awesome),
   spring('春日', Color(0xffba5268), Color(0xff832b49), Icons.spa_outlined),
+  dragon('云龙呈瑞', Color(0xffac302c), Color(0xff791b1b), Icons.auto_awesome, museum:true),
+  goldfish('花间有余', Color(0xff62978a), Color(0xff305953), Icons.water, museum:true),
+  peacock('锦羽富贵', Color(0xff507661), Color(0xff183e36), Icons.filter_vintage, museum:true),
+  egret('芙蓉白鹭', Color(0xff986643), Color(0xff583c2e), Icons.spa_outlined, museum:true),
+  wave('乘风破浪', Color(0xff376793), Color(0xff17304c), Icons.waves, museum:true),
+  sakura('岚山春信', Color(0xffb77e8f), Color(0xff623853), Icons.local_florist_outlined, museum:true),
+  harvest('麦田丰年', Color(0xffb68b40), Color(0xff695024), Icons.grass, museum:true),
+  sunflower('向阳而生', Color(0xffc48421), Color(0xff7d4719), Icons.wb_sunny_outlined, museum:true),
   custom('我的封面', Color(0xffdb5543), Color(0xffab3329), Icons.photo_outlined);
 
-  const Cover(this.label, this.top, this.base, this.icon);
+  const Cover(this.label, this.top, this.base, this.icon, {this.museum=false});
+  final bool museum;
+  String get asset => 'assets/covers/$name.${museum ? 'webp' : 'png'}';
   final String label;
   final Color top;
   final Color base;

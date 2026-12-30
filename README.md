@@ -42,7 +42,23 @@ Android 和 HarmonyOS 共用 Flutter 界面。模拟红包仅用于交互演示�
 
 推送分支或在 [Actions](https://github.com/Murmanskz/wx-hb/actions/workflows/mobile.yml) 手动运行「双端聊天应用」。选择对应提交，分别查看 Android、OHOS 的环境准备、静态分析、组件测试和打包步骤。任务相互独立，某一端失败不会取消另一端。
 
-构建通过后，从该次运行的 Artifacts 下载 `android-debug-<提交号>` 或 `harmony-arm64-unsigned-<提交号>`。保留 14 天。鸿蒙包未签名，需要使用自己的开发证书和设备授权签名后才能在要求签名的设备上安装。不要提交证书、密码或私钥。
+普通推送构建通过后，从该次运行的 Artifacts 下载 `android-none-<提交号>` 或 `ohos-none-<提交号>`。保留 14 天。鸿蒙包未签名，需要使用自己的开发证书和设备授权签名后才能在要求签名的设备上安装。不要提交证书、密码或私钥。
+
+## 发布到 GitHub Releases
+
+推送代码后打开 [双端聊天应用](https://github.com/Murmanskz/wx-hb/actions/workflows/mobile.yml)，点击 **Run workflow**，分支选择 `main`。普通推送和 PR 不发布。仓库须允许 Actions 使用 `contents: write` 创建发布，工作流仅在发布任务中申请写权限。
+
+| publish | 结果 |
+|---|---|
+| `none` | 默认，只构建调试包 |
+| `prerelease` | 无需准备签名密钥。发布 `v0.9.0-preview.运行序号`，含 Debug APK 和未签名 Debug HAP，不用于正式分发 |
+| `release` | 正式发布 `v0.9.0`，含自行签名的 Release APK、未签名 ARM64 Release HAP。HAP 仍需自行签署，并非应用市场上架包 |
+
+标签从 `pubspec.yaml` 的 `version` 读取，正式版每次递增版本号与 `+` 后的构建号。两端测试及构建都通过后才发布，下载入口为 [Releases](https://github.com/Murmanskz/wx-hb/releases)，附带 `SHA256SUMS.txt` 和馆藏来源。正式版请下载 Releases 内已签名 APK，不要使用签名前的 Actions 中间产物。若发布中断留下草稿，在 Releases 检查附件和目标提交后手动完成，不会自动覆盖相同版本。
+
+正式版需在 **Settings → Secrets and variables → Actions → New repository secret** 配置 `ANDROID_KEYSTORE_BASE64`（自有正式 keystore 的单行 Base64）、`ANDROID_STORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。仅在受信的主分支发布；可在 macOS 上执行 `base64 < /你的路径/release.jks | tr -d '\\n' | pbcopy`，粘贴到 GitHub Secret 后清空剪贴板，不要发到聊天或提交到仓库。保留原始签名密钥，否则不能覆盖升级。调试包与正式包签名不同，切换前请保留重要数据。
+
+新版馆藏素材见 [来源清单](COVER_SOURCES.md)。公开分发前请确认旧版从截图提取的涨停、财神、熊猫及挂饰等素材具有再分发授权，或先替换。双方需更新到支持新封面的版本，旧版客户端不能识别新增封面 ID。
 
 工作流从固定版本 Flutter 的空模板生成原生宿主。`tool/configure_host.py` 注入权限与鸿蒙插件；`tool/check_plugins.py` 核查平台插件清单。Flutter 测试中的真实回环 socket 仅用于验证协议，不能替代双机验收。CI 的 Android 调试签名可能随运行器改变；若签名不一致，请先保留旧设备中的重要数据，勿直接卸载覆盖。
 

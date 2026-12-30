@@ -83,6 +83,33 @@ void main() {
     expect(find.text('😊'), findsNothing);
   });
 
+  testWidgets('参考宽度下工具图标为四列两排，滑动可找到视频，通话可选类型', (tester) async {
+    await enterChat(tester);
+    tester.view.physicalSize = const Size(1316, 2832);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('更多功能'));
+    await tester.pumpAndSettle();
+    const labels = ['照片','拍摄','语音通话','位置','红包','礼物','转账','问小微'];
+    final panel = find.byKey(const ValueKey('composer-pages'));
+    final origin = tester.getTopLeft(panel);
+    for (var i = 0; i < labels.length; i++) {
+      final tile = find.byKey(ValueKey('tool-${labels[i]}'));
+      final point = (tester.getCenter(tile) - origin) * 3;
+      expect(point.dx, closeTo([186,500,815,1129][i%4], 1));
+      expect(point.dy, closeTo(i < 4 ? 142 : 428, 1));
+      expect(tester.getSize(tile).width * 3, closeTo(190, 1));
+    }
+    await tester.tap(find.text('语音通话'));
+    await tester.pumpAndSettle();
+    expect(find.text('视频通话'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    await tester.drag(panel, const Offset(-350,0));
+    await tester.pumpAndSettle();
+    expect(find.text('视频').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('切换语音输入不会清空文字草稿', (tester) async {
     const channel = MethodChannel('flutter.baseflow.com/permissions/methods');
     final messenger = tester.binding.defaultBinaryMessenger;

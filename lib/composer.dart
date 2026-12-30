@@ -12,6 +12,74 @@ void notice(BuildContext context, String text) {
 
 enum _Panel { none, emoji, more, voice }
 
+class _ToolsPanel extends StatefulWidget {
+  const _ToolsPanel({required this.onSelect});
+  final void Function(String key,String label) onSelect;
+  @override
+  State<_ToolsPanel> createState() => _ToolsPanelState();
+}
+
+class _ToolsPanelState extends State<_ToolsPanel> {
+  static const first = [
+    ('照片','photo'), ('拍摄','camera'), ('语音通话','call'), ('位置','location'),
+    ('红包','packet'), ('礼物','gift'), ('转账','transfer'), ('问小微','assistant'),
+  ];
+  final pages = PageController(keepPage:false);
+  int page = 0;
+  @override
+  void dispose() { pages.dispose(); super.dispose(); }
+
+  Widget tile(String label,String name,double u) {
+    final color = context.night ? const Color(0xffbababa) : const Color(0xff444444);
+    return Semantics(button:true,child:GestureDetector(
+      behavior:HitTestBehavior.opaque,onTap:()=>widget.onSelect(name,label),
+      child:Column(mainAxisSize:MainAxisSize.min,children:[
+        Container(key:ValueKey('tool-$label'),width:190*u,height:190*u,
+          alignment:Alignment.center,decoration:BoxDecoration(
+            color:context.night ? const Color(0xff191919) : Colors.white,
+            borderRadius:BorderRadius.circular(42*u)),
+          child:name=='video' ? Icon(Icons.video_library_rounded,size:80*u,color:color)
+            : Image.asset('assets/composer/$name.png',width:96*u,height:96*u,
+                color:color,filterQuality:FilterQuality.high,excludeFromSemantics:true)),
+        SizedBox(height:19*u),
+        Flexible(child:FittedBox(fit:BoxFit.scaleDown,child:Text(label,maxLines:1,
+          style:TextStyle(height:1.25,fontSize:36*u,color:context.night ? const Color(0xff8b8b8b) : context.hint)))),
+      ]),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    color:context.night ? const Color(0xff121212) : const Color(0xfff5f5f5),
+    child:LayoutBuilder(builder:(context,box) {
+      if (box.maxHeight < 1) return const SizedBox.shrink();
+      final u = math.min(box.maxWidth/1316,1/3);
+      final width = 1316*u;
+      return Center(child:SizedBox(width:width,child:SingleChildScrollView(primary:false,
+        child:SizedBox(height:720*u,child:Stack(children:[
+          Positioned.fill(child:PageView.builder(key:const ValueKey('composer-pages'),
+            controller:pages,itemCount:2,onPageChanged:(value)=>setState(()=>page=value),
+            itemBuilder:(_,index) {
+              final items = index==0 ? first : const [('视频','video')];
+              return Stack(children:[
+                for (var i=0;i<items.length;i++) Positioned(
+                  left:([186,500,815,1129][i%4]-142)*u,top:(47+286*(i~/4))*u,
+                  width:284*u,height:270*u,
+                  child:Align(alignment:Alignment.topCenter,child:tile(items[i].$1,items[i].$2,u))),
+              ]);
+            })),
+          Positioned(top:639*u,left:0,right:0,child:IgnorePointer(child:Row(
+            mainAxisAlignment:MainAxisAlignment.center,children:[
+              for (var i=0;i<2;i++) AnimatedContainer(duration:context.duration(140),
+                margin:EdgeInsets.symmetric(horizontal:12*u),width:24*u,height:24*u,
+                decoration:BoxDecoration(shape:BoxShape.circle,color:context.night
+                  ? (page==i?const Color(0xffd4d4d4):const Color(0xff292929))
+                  : (page==i?const Color(0xff555555):const Color(0xffcccccc)))),
+            ]))),
+        ])))));
+    }));
+}
+
 class Composer extends StatefulWidget {
   const Composer({super.key, required this.draft, required this.quote,
     required this.keyboardHeight, required this.onPacket, required this.onDraft, required this.cancelQuote, required this.onSend,
@@ -103,43 +171,66 @@ class ComposerState extends State<Composer> {
     input.clear();
   }
 
-  Widget control(String label, IconData icon, VoidCallback action) => IconButton(
-    tooltip: label, onPressed: action, color: context.ink,
-    constraints: const BoxConstraints.tightFor(width: 42, height: 46),
-    padding: EdgeInsets.zero, icon: Icon(icon, size: 29),
-  );
+  // 参考画布 1316px，图标为 96px 的透明蒙版，轮廓约 80px。
+  double get unit => (MediaQuery.sizeOf(context).width / 1316).clamp(.255, 1/3).toDouble();
 
-  Widget bar() => Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-    control(voice ? '键盘输入' : '语音输入', voice ? Icons.keyboard_outlined : Icons.record_voice_over_outlined,
-        () => toggle(_Panel.voice)),
-    Expanded(child: Padding(padding: const EdgeInsets.symmetric(vertical: 3),
-      child: voice ? VoiceButton(onSend:widget.onVoice)
-      : TextField(controller: input, focusNode: focus, minLines: 1, maxLines: 5,
-          inputFormatters: [TextInputFormatter.withFunction((old, next) => next.text.length <= 8192 ? next : old)],
-          onTap: () { if (expanded) setState(() => panel = _Panel.none); },
-          textInputAction: TextInputAction.send, onEditingComplete: send,
-          keyboardAppearance: Theme.of(context).brightness,
-          style: TextStyle(fontSize: 17, color: context.ink, height: 1.3),
-          decoration: InputDecoration(filled: true, fillColor: context.field,
-            isDense: true, contentPadding: const EdgeInsets.all(9),
-            border: const OutlineInputBorder(borderSide: BorderSide.none,
-                borderRadius: BorderRadius.all(Radius.circular(5)))),
-        ),
-    )),
-    control(panel == _Panel.emoji ? '切回键盘' : '表情',
-        panel == _Panel.emoji ? Icons.keyboard_outlined : Icons.sentiment_satisfied_alt_outlined,
-        () => toggle(_Panel.emoji)),
-    ValueListenableBuilder<TextEditingValue>(valueListenable: input, builder: (_, value, __) {
-      if (voice || value.text.trim().isEmpty) {
-        return control('更多功能', Icons.add_circle_outline, () => toggle(_Panel.more));
-      }
-      return Padding(padding: const EdgeInsets.only(right: 6, bottom: 5), child: SizedBox(
-        height: 36, width: 58, child: FilledButton(onPressed: send,
-          style: FilledButton.styleFrom(backgroundColor: green, foregroundColor: Colors.white,
-            padding: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5))),
-          child: const Text('发送'))));
-    }),
-  ]);
+  Widget glyph(String name, Color color, double size) => Image.asset(
+    'assets/composer/$name.png', width:size, height:size, fit:BoxFit.contain,
+    color:color, filterQuality:FilterQuality.high, excludeFromSemantics:true);
+
+  Widget control(String label, String name, VoidCallback action, double width) {
+    final color = context.night ? const Color(0xffd4d4d4) : context.ink;
+    return SizedBox(width:width, height:42, child: IconButton(
+      tooltip:label, onPressed:action, padding:EdgeInsets.zero,
+      constraints:const BoxConstraints(),
+      icon: name == 'keyboard' ? Icon(Icons.keyboard_outlined,size:28,color:color)
+          : glyph(name,color,96*unit),
+    ));
+  }
+
+  Widget bar() {
+    final u = unit;
+    final field = context.night ? const Color(0xff2e2e2e) : Colors.white;
+    return Row(crossAxisAlignment:CrossAxisAlignment.end, children:[
+      control(voice ? '键盘输入' : '语音输入', voice ? 'keyboard' : 'voice',
+          () => toggle(_Panel.voice), 140*u),
+      SizedBox(width:10*u),
+      Expanded(child: Padding(padding:const EdgeInsets.symmetric(vertical:1),
+        child: voice ? VoiceButton(onSend:widget.onVoice)
+          : TextField(controller:input,focusNode:focus,minLines:1,maxLines:5,
+              inputFormatters:[TextInputFormatter.withFunction((old,next)=>next.text.length<=8192?next:old)],
+              onTap:(){if(expanded) setState(()=>panel=_Panel.none);},
+              textInputAction:TextInputAction.send,onEditingComplete:send,
+              keyboardAppearance:Theme.of(context).brightness,
+              style:TextStyle(fontSize:17,color:context.ink,height:1.3),
+              decoration:InputDecoration(filled:true,fillColor:field,isDense:true,
+                contentPadding:const EdgeInsets.symmetric(horizontal:10,vertical:9),
+                suffixIconConstraints:BoxConstraints.tightFor(width:106*u,height:38),
+                suffixIcon:ValueListenableBuilder<TextEditingValue>(valueListenable:input,
+                  builder:(_,value,__)=>value.text.isNotEmpty ? const SizedBox.shrink() :
+                    IconButton(tooltip:'切换为按住说话',padding:EdgeInsets.zero,
+                      onPressed:()=>toggle(_Panel.voice),
+                      icon:glyph('mic',context.night?const Color(0xff969696):context.hint,96*u))),
+                border:const OutlineInputBorder(borderSide:BorderSide.none,
+                    borderRadius:BorderRadius.all(Radius.circular(5)))),
+            ),
+      )),
+      SizedBox(width:15*u),
+      control(panel == _Panel.emoji ? '切回键盘' : '表情',panel == _Panel.emoji ? 'keyboard' : 'emoji',
+          ()=>toggle(_Panel.emoji),128*u),
+      ValueListenableBuilder<TextEditingValue>(valueListenable:input,builder:(_,value,__) {
+        if (voice || value.text.trim().isEmpty) {
+          return Padding(padding:EdgeInsets.only(right:7*u),
+            child:control('更多功能','more',()=>toggle(_Panel.more),127*u));
+        }
+        return Padding(padding:const EdgeInsets.only(right:6,bottom:3),child:SizedBox(
+          height:36,width:58,child:FilledButton(onPressed:send,
+            style:FilledButton.styleFrom(backgroundColor:green,foregroundColor:Colors.white,
+              padding:EdgeInsets.zero,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(5))),
+            child:const Text('发送'))));
+      }),
+    ]);
+  }
 
   Widget emojiGrid() {
     const faces = ['😊','😄','😂','🥰','😎','🥹','🤔','😅','😘','🤗','😭','😴','😮','😆',
@@ -155,39 +246,41 @@ class ComposerState extends State<Composer> {
     );
   }
 
-  Widget tools() => SingleChildScrollView(primary: false, child: Column(children: [
-    GridView.count(primary: false, shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
-      crossAxisCount: 4, mainAxisExtent: 98, padding: const EdgeInsets.fromLTRB(12, 20, 12, 0), children: [
-      for (final (label, icon, key) in const [
-        ('相册', Icons.photo_outlined,'image'), ('拍摄', Icons.camera_alt_outlined,'camera'),
-        ('视频通话', Icons.videocam_outlined,'videoCall'), ('红包', Icons.redeem_outlined,'packet'),
-        ('视频',Icons.video_library_outlined,'video'), ('语音通话',Icons.call_outlined,'audioCall'),
-      ]) InkWell(onTap: key == 'packet' ? widget.onPacket : () => widget.onTool(key),
-        child: Column(children: [
-        Material(color: context.field, borderRadius: BorderRadius.circular(12),
-          child: SizedBox.square(dimension: 58, child: Icon(icon,
-              color: label == '红包' ? const Color(0xffdf5540) : context.hint, size: 29))),
-        const SizedBox(height: 6),
-        Text(label, maxLines: 1, style: TextStyle(color: context.hint, fontSize: 12)),
-      ])),
-    ]),
-    Text('红包仅供模拟 · 单个附件最大 16 MB', style: TextStyle(fontSize: 12, color: context.hint)),
-    const SizedBox(height: 12),
-  ]));
+  Future<void> chooseCall() async {
+    final choice = await showModalBottomSheet<String>(context:context,backgroundColor:context.surface,
+      builder:(sheet)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        for (final (label,key) in const [('视频通话','videoCall'),('语音通话','audioCall'),('取消','cancel')])
+          ListTile(title:Center(child:Text(label)),onTap:()=>Navigator.pop(sheet,key)),
+      ])));
+    if (mounted && choice!=null && choice!='cancel') widget.onTool(choice);
+  }
+
+  Widget tools() => _ToolsPanel(onSelect:(key,label) {
+    switch(key) {
+      case 'packet': widget.onPacket();
+      case 'call': chooseCall();
+      case 'photo': widget.onTool('image');
+      case 'camera':
+      case 'video': widget.onTool(key);
+      default: notice(context,'${label}暂未开放');
+    }
+  });
 
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     // Scaffold 已避让键盘，只补齐面板与键盘的高度差。
     final keyboardHeight = widget.keyboardHeight;
-    final height = math.min(260.0, size.height * .34);
+    final height = panel == _Panel.more ? math.min(720 * unit, size.height * .42)
+        : math.min(260.0, size.height * .34);
+    final barColor = context.night ? const Color(0xff232323) : context.toolbar;
     return PopScope<void>(canPop: !expanded,
       onPopInvokedWithResult: (popped, _) { if (!popped && expanded) dismiss(); },
-      child: Material(color: context.toolbar, child: SafeArea(top: false,
+      child: Material(color: panel == _Panel.more && context.night ? const Color(0xff121212) : barColor, child: SafeArea(top: false,
         child: SingleChildScrollView(primary: false, child: Column(
         mainAxisSize: MainAxisSize.min, children: [
           Divider(height: .5, thickness: .5, color: Theme.of(context).dividerColor),
-          Padding(padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4), child: bar()),
+          ColoredBox(color:barColor,child:Padding(padding:const EdgeInsets.symmetric(vertical: 6),child:bar())),
           if (widget.quote != null) Padding(padding: const EdgeInsets.only(left: 14),
             child: Row(children: [
               Expanded(child: Text(widget.quote!, maxLines: 1, overflow: TextOverflow.ellipsis,

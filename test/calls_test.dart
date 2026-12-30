@@ -4,8 +4,46 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:lan_chat/capture_access.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lan_chat/calls.dart';
+import 'package:lan_chat/call_candidates.dart';
 
 void main() {
+  test('候选地址等待描述就绪，按序投递，单条失败不影响后续地址', () async {
+    final sent = <int>[];
+    var active = 0;
+    var peak = 0;
+    final queue = CallCandidates<int>((value) async {
+      active++;
+      if (active > peak) peak = active;
+      await Future<void>.delayed(Duration.zero);
+      active--;
+      if (value == 3) throw StateError('单条路径不可用');
+      sent.add(value);
+    });
+    for (var i = 0; i < 12; i++) { queue.add(i); }
+    expect(sent, isEmpty);
+    queue.ready();
+    queue.add(12);
+    await queue.drained;
+    expect(sent, [0,1,2,4,5,6,7,8,9,10,11,12]);
+    expect(peak,1);
+    expect(queue.failed,1);
+  });
+
+  test('挂断时丢弃未处理的候选地址，关闭后不再接收', () async {
+    final sent = <int>[];
+    final gate = Completer<void>();
+    final queue = CallCandidates<int>((value) async { sent.add(value); await gate.future; });
+    queue.ready();
+    queue.add(1);
+    queue.add(2);
+    await Future<void>.delayed(Duration.zero);
+    queue.close();
+    gate.complete();
+    queue.add(3);
+    await queue.drained;
+    expect(sent,[1]);
+  });
+
   late Calls calls;
   late List<Map<String, dynamic>> sent;
 
@@ -27,6 +65,17 @@ void main() {
   }
 
   const invite = {'op': 'invite', 'id': 'abc', 'video': true};
+
+  testWidgets('远端建立连接失败与普通挂断分开提示', (t) async {
+    await start(t);
+    await calls.dial('乙',video:true);
+    await t.pumpAndSettle();
+    await calls.receive('乙',{'op':'end','id':sent.single['id'],'failed':true});
+    await t.pumpAndSettle();
+    expect(find.text('对端连接失败，请查看对端诊断'),findsOneWidget);
+    expect(find.text('复制诊断'),findsOneWidget);
+    expect(calls.busy,isFalse);
+  });
 
   testWidgets('主叫先确认授权，审批中不发送邀请，拒绝相机不呼出', (t) async {
     final decision = Completer<PermissionStatus>();

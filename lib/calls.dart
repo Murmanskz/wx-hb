@@ -3,9 +3,11 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 import 'package:permission_handler/permission_handler.dart';
 import 'capture_access.dart';
+import 'call_candidates.dart';
 
 typedef _Send = Future<void> Function(String peer, Map<String, dynamic> data);
 
@@ -25,11 +27,14 @@ class Calls {
 
   bool get busy => _preparing || _active != null;
 
-  void _notice(String message) {
+  void _notice(String message, {String? diagnostic}) {
     final context = navigator.currentContext;
     if (_disposed || context == null || !context.mounted) return;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+      SnackBar(content: Text(message), duration: Duration(seconds: diagnostic == null ? 2 : 8),
+        action: diagnostic == null ? null : SnackBarAction(label:'复制诊断',onPressed:(){
+          Clipboard.setData(ClipboardData(text:diagnostic));
+        })),
     );
   }
 
@@ -105,10 +110,11 @@ class Calls {
       case 'decline':
       case 'busy':
       case 'end':
-        call.finish(notify: false, reason: switch (op) {
+        final remoteFailed = op == 'end' && data['failed'] == true;
+        call.finish(notify: false, failed: remoteFailed, reason: switch (op) {
           'busy' => '对方正在通话中',
           'decline' => '对方已拒绝',
-          _ => '对方已挂断',
+          _ => remoteFailed ? '对端连接失败，请查看对端诊断' : '对方已挂断',
         });
       case 'accept':
         // 接听回执仅表示收到，不等待权限、设备初始化及下一轮信令。
@@ -116,7 +122,8 @@ class Calls {
       case 'offer':
       case 'answer':
       case 'ice':
-        if (call.accepted) await call.guard(() => call.signal(op, data));
+        // 不把网络 ACK 和对端的 SDP 计算、反向发送绑定成嵌套等待。
+        if (call.accepted) unawaited(call.guard(() => call.signal(op, data)));
     }
   }
 
@@ -161,8 +168,25 @@ class _Session extends ChangeNotifier {
   bool switching = false;
   bool _hasRemote = false;
   bool _settingRemote = false;
-  int _candidateCount = 0;
-  final _pending = <rtc.RTCIceCandidate>[];
+  String _stage = '发送邀请';
+  String _iceStateName = '未开始';
+  String _error = '';
+  late final _outbound = CallCandidates<rtc.RTCIceCandidate>((candidate) => emit('ice', {
+    'candidate': candidate.candidate, 'mid': candidate.sdpMid, 'line': candidate.sdpMLineIndex,
+  }));
+  late final _inbound = CallCandidates<rtc.RTCIceCandidate>((candidate) =>
+      _pc!.addCandidate(candidate).timeout(const Duration(seconds: 3)));
+
+  void _progress(String stage) {
+    if (ended || _elapsed.isRunning) return;
+    _stage = stage;
+    notifyListeners();
+  }
+
+  String get diagnostic => '${Platform.operatingSystem} · ${incoming ? '被叫' : '主叫'} · ${video ? '视频' : '语音'}'
+      '\n阶段：$_stage · $_error\nICE：$_iceStateName'
+      '\n本机候选：${_outbound.delivered}/${_outbound.total}，失败 ${_outbound.failed}'
+      '\n远端候选：${_inbound.delivered}/${_inbound.total}，失败 ${_inbound.failed}';
   rtc.RTCPeerConnection? _pc;
   rtc.MediaStream? _media;
   rtc.MediaStream? _camera;
@@ -175,7 +199,7 @@ class _Session extends ChangeNotifier {
       final seconds = _elapsed.elapsed.inSeconds;
       return '${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}';
     }
-    if (accepted) return '正在建立局域网连接…';
+    if (accepted) return '$_stage…';
     final kind = video ? '视频' : '语音';
     return incoming ? '邀请你进行$kind通话' : '等待对方接听$kind通话…';
   }
@@ -190,14 +214,17 @@ class _Session extends ChangeNotifier {
     if (ended) return;
     try {
       await action();
-    } catch (_) {
-      if (!ended) finish(reason: '通话连接失败，请检查网络和设备权限');
+    } catch (error) {
+      _error = error is PlatformException ? error.code : error.runtimeType.toString();
+      if (!ended) finish(reason: '通话失败：$_stage', failed:true);
     }
   }
 
-  void finish({bool notify = true, String? reason}) {
+  void finish({bool notify = true, String? reason, bool failed = false}) {
     if (ended) return;
     ended = true;
+    _inbound.close();
+    _outbound.close();
     timeout?.cancel();
     _clock?.cancel();
     _disconnect?.cancel();
@@ -206,7 +233,7 @@ class _Session extends ChangeNotifier {
     if (owner._finished.length > 80) owner._finished.remove(owner._finished.first);
     if (notify) {
       final op = incoming && !accepted ? 'decline' : 'end';
-      unawaited(_bestEffort(() => owner.send(peer, {'op': op, 'id': id})));
+      unawaited(_bestEffort(() => owner.send(peer, {'op': op, 'id': id, if (failed) 'failed':true})));
     }
     final media = _media;
     final camera = _camera;
@@ -218,7 +245,7 @@ class _Session extends ChangeNotifier {
     }
     scheduleMicrotask(() {
       if (route.isActive) route.navigator?.removeRoute(route);
-      if (reason != null && !owner.busy) owner._notice(reason);
+      if (reason != null && !owner.busy) owner._notice(reason,diagnostic:failed ? diagnostic : null);
     });
     unawaited(route.completed.then((_) async {
       for (final view in [preview, remote]) {
@@ -240,9 +267,9 @@ class _Session extends ChangeNotifier {
   Future<void> connect() async {
     if (accepted || ended || !route.isCurrent) return;
     accepted = true;
-    notifyListeners();
+    _progress('核对设备权限');
     timeout?.cancel();
-    timeout = Timer(const Duration(seconds: 45), () => finish(reason: '通话连接超时'));
+    timeout = Timer(const Duration(seconds: 45), () => finish(reason: '连接超时：$_stage', failed:true));
     try {
       if (!await owner.access.ensure(Permission.microphone, ask: incoming)) {
         finish(reason: '未授予麦克风权限');
@@ -259,22 +286,26 @@ class _Session extends ChangeNotifier {
     }
     if (ended || !route.isCurrent) return;
     await guard(() async {
+      _progress('初始化通话引擎');
       await rtc.WebRTC.initialize();
       if (ended) return;
       if (video) {
+        _progress('初始化视频画面');
         preview = await _renderer();
         if (ended) return;
         remote = await _renderer();
         if (ended) return;
       }
       final rtc.MediaStream stream;
+      _progress(video ? '启动相机与麦克风' : '启动通话麦克风');
       try {
         stream = await rtc.navigator.mediaDevices.getUserMedia({
           'audio': true,
           'video': video ? {'facingMode': 'user', 'width': 640, 'height': 480, 'frameRate': 24} : false,
         });
-      } catch (_) {
-        if (!ended) finish(reason: video ? '已授权，但无法启动相机或麦克风' : '已授权，但无法启动麦克风');
+      } catch (error) {
+        _error = error is PlatformException ? error.code : error.runtimeType.toString();
+        if (!ended) finish(reason: video ? '已授权，但无法启动相机或麦克风' : '已授权，但无法启动麦克风',failed:true);
         return;
       }
       if (ended) {
@@ -283,7 +314,7 @@ class _Session extends ChangeNotifier {
       }
       _media = stream;
       if (stream.getAudioTracks().isEmpty || (video && stream.getVideoTracks().isEmpty)) {
-        finish(reason: '无法打开麦克风或相机');
+        finish(reason:stream.getAudioTracks().isEmpty ? '通话引擎未返回音轨' : '通话引擎未返回视频轨',failed:true);
         return;
       }
       if (video) {
@@ -291,6 +322,7 @@ class _Session extends ChangeNotifier {
         if (ended) return;
       }
       notifyListeners();
+      _progress('创建点对点连接');
       final pc = await rtc.createPeerConnection({
         'iceServers': <Map<String, dynamic>>[],
         'sdpSemantics': 'unified-plan',
@@ -303,11 +335,7 @@ class _Session extends ChangeNotifier {
       _pc = pc;
       pc.onIceCandidate = (candidate) {
         if (candidate.candidate?.isNotEmpty != true) return;
-        unawaited(guard(() => emit('ice', {
-          'candidate': candidate.candidate,
-          'mid': candidate.sdpMid,
-          'line': candidate.sdpMLineIndex,
-        })));
+        _outbound.add(candidate);
       };
       pc.onTrack = (event) {
         if (event.streams.isNotEmpty && event.track.kind == 'video') {
@@ -318,8 +346,9 @@ class _Session extends ChangeNotifier {
       pc.onIceConnectionState = _iceState;
       pc.onConnectionState = (state) {
         if (state == rtc.RTCPeerConnectionState.RTCPeerConnectionStateConnected) _connected();
-        if (state == rtc.RTCPeerConnectionState.RTCPeerConnectionStateFailed) finish(reason: '通话连接失败');
+        if (state == rtc.RTCPeerConnectionState.RTCPeerConnectionStateFailed) finish(reason: '通话连接失败：$_stage',failed:true);
       };
+      _progress('添加本机媒体轨道');
       for (final track in stream.getTracks()) {
         if (ended) return;
         final sender = await pc.addTrack(track, stream);
@@ -327,8 +356,10 @@ class _Session extends ChangeNotifier {
       }
       if (ended) return;
       if (incoming) {
+        _progress('等待主叫协商');
         await emit('accept');
       } else {
+        _progress('生成通话邀请描述');
         await _sendDescription('offer', await pc.createOffer());
       }
     });
@@ -355,15 +386,16 @@ class _Session extends ChangeNotifier {
 
   void _iceState(rtc.RTCIceConnectionState state) {
     if (ended) return;
+    _iceStateName = state.name;
     switch (state) {
       case rtc.RTCIceConnectionState.RTCIceConnectionStateConnected:
       case rtc.RTCIceConnectionState.RTCIceConnectionStateCompleted:
         _connected();
       case rtc.RTCIceConnectionState.RTCIceConnectionStateDisconnected:
-        _disconnect ??= Timer(const Duration(seconds: 10), () => finish(reason: '通话已断开'));
+        _disconnect ??= Timer(const Duration(seconds: 10), () => finish(reason: '通话已断开',failed:true));
       case rtc.RTCIceConnectionState.RTCIceConnectionStateFailed:
       case rtc.RTCIceConnectionState.RTCIceConnectionStateClosed:
-        finish(reason: '无法连接对方设备');
+        finish(reason: '无法建立局域网媒体连接',failed:true);
       default:
         break;
     }
@@ -371,41 +403,43 @@ class _Session extends ChangeNotifier {
 
   Future<void> _sendDescription(String type, rtc.RTCSessionDescription description) async {
     if (ended) return;
+    if (description.sdp?.isNotEmpty != true) throw const FormatException('空媒体描述');
+    _progress('设置本机媒体描述');
     await _pc!.setLocalDescription(description);
+    if (ended) return;
+    _progress(type == 'offer' ? '等待对方应答' : '连接局域网媒体');
     await emit(type, {'sdp': description.sdp});
+    _outbound.ready();
   }
 
   Future<void> signal(String op, Map<String, dynamic> data) async {
     final pc = _pc;
-    if (pc == null || ended) return;
+    if (ended) return;
     if (op == 'ice') {
       final candidate = data['candidate'];
       final mid = data['mid'];
       final line = data['line'];
       if (candidate is! String || candidate.isEmpty || candidate.length > 4096 ||
-          (mid != null && mid is! String) || (line != null && line is! int) || _candidateCount >= 128) return;
-      _candidateCount++;
-      final value = rtc.RTCIceCandidate(candidate, mid as String?, line as int?);
-      if (_hasRemote) {
-        await pc.addCandidate(value);
-      } else {
-        _pending.add(value);
-      }
+          (mid != null && mid is! String) || (line != null && line is! int)) return;
+      _inbound.add(rtc.RTCIceCandidate(candidate, mid as String?, line as int?));
       return;
     }
+    if (pc == null) return;
     final sdp = data['sdp'];
     if (_settingRemote || _hasRemote || op != (incoming ? 'offer' : 'answer') ||
         sdp is! String || sdp.isEmpty || sdp.length > 131072) return;
     _settingRemote = true;
+    _progress('设置对端媒体描述');
     await pc.setRemoteDescription(rtc.RTCSessionDescription(sdp, op));
     if (ended) return;
     _hasRemote = true;
-    for (final value in _pending) {
-      if (ended) return;
-      await pc.addCandidate(value);
+    _inbound.ready();
+    if (incoming && !ended) {
+      _progress('生成通话应答');
+      await _sendDescription('answer', await pc.createAnswer());
+    } else {
+      _progress('连接局域网媒体');
     }
-    _pending.clear();
-    if (incoming && !ended) await _sendDescription('answer', await pc.createAnswer());
   }
 
   void mute() {
